@@ -14,6 +14,8 @@ const CONCURRENCY = 4;
 const CALL_TIMEOUT_MS = 2500;
 const DEADLINE_MS = 3000;
 export const HYDRATE_MAX = 24;
+/** Photos offered per discovered card (the public photo route accepts i=0..9). */
+const CARD_PHOTOS = 5;
 const DETAILS_BUDGET = () => Number(process.env.DISCOVERED_DETAILS_DAILY_BUDGET ?? 1000);
 
 interface Entry { d: DiscoveredDetails | null; expires: number }
@@ -49,7 +51,7 @@ export class DiscoveredDetailsService implements OnApplicationBootstrap, OnModul
    */
   onApplicationBootstrap() {
     const max = Number(process.env.DISCOVERED_WARM_MAX ?? 12);
-    if (!(max > 0) || process.env.QUEUE_WORKERS === 'false') return;
+    if (!(max > 0) || process.env.QUEUE_WORKERS === 'false' || String(process.env.SCHEDULERS_ENABLED ?? 'true').toLowerCase() === 'false') return;
     const every = Number(process.env.DISCOVERED_WARM_EVERY_MS ?? 28 * 60_000);
     setTimeout(() => void this.warm(max), 5_000).unref();
     this.warmTimer = setInterval(() => void this.warm(max), every);
@@ -198,7 +200,10 @@ export class DiscoveredDetailsService implements OnApplicationBootstrap, OnModul
         const d = map.get(src.placeId);
         if (!d?.name) return c;
         const out: any = { ...c, title: d.name, titleIsFallback: false };
-        if (d.photoNames.length > 0) out.photos = [{ url: `/api/discovered/${src.id}/photo?i=0`, room: 'exterior' }];
+        // URLs are free: Google is only billed when a photo is actually requested (the card carousel loads slides on hover/arrow).
+        if (d.photoNames.length > 0) {
+          out.photos = d.photoNames.slice(0, CARD_PHOTOS).map((_, i) => ({ url: `/api/discovered/${src.id}/photo?i=${i}`, room: 'exterior' }));
+        }
         // Live Google rating, held in memory only (never stored).
         if (typeof d.rating === 'number' && d.rating > 0) {
           out.rating = d.rating;

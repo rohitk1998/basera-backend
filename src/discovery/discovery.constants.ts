@@ -55,16 +55,27 @@ export const DESTINATION_CENTERS: Record<string, { lat: number; lng: number; rad
   sethan: { lat: 32.3, lng: 77.13, radiusM: 6_000 },
   'pangi valley': { lat: 33.05, lng: 76.45, radiusM: 30_000 },
   'sach pass': { lat: 32.75, lng: 76.4, radiusM: 15_000 },
-  'janjehli - karsog - chindi': { lat: 31.5, lng: 77.2, radiusM: 25_000 },
-  'bharmour - kugti region': { lat: 32.44, lng: 76.53, radiusM: 20_000 },
-  'pabbar valley - rohru - chanshal pass': { lat: 31.2, lng: 77.75, radiusM: 25_000 },
+  karsog: { lat: 31.3835, lng: 77.2028, radiusM: 8_000 },
+  janjehli: { lat: 31.5529, lng: 77.1658, radiusM: 8_000 },
+  bharmour: { lat: 32.44, lng: 76.53, radiusM: 10_000 },
+  kugti: { lat: 32.47, lng: 76.7, radiusM: 10_000 },
+  'pabbar valley': { lat: 31.2, lng: 77.75, radiusM: 20_000 },
+  rohru: { lat: 31.202, lng: 77.752, radiusM: 8_000 },
+  'chanshal pass': { lat: 31.1971, lng: 77.9887, radiusM: 10_000 },
   'sainj valley': { lat: 31.7, lng: 77.35, radiusM: 12_000 },
   'miyar valley': { lat: 32.77, lng: 76.65, radiusM: 20_000 },
   'lahaul region': { lat: 32.57, lng: 77.03, radiusM: 40_000 },
   'churah region': { lat: 32.6, lng: 76.0, radiusM: 25_000 },
-  'kotkhai - apple country': { lat: 31.1, lng: 77.55, radiusM: 15_000 },
-  'rupi - bhaba region, kinnaur': { lat: 31.6, lng: 78.3, radiusM: 25_000 },
-  'thachi valley': { lat: 31.55, lng: 77.0, radiusM: 12_000 },
+  kotkhai: { lat: 31.1, lng: 77.55, radiusM: 15_000 },
+  // No sourced coordinates for either; Google's own geocoding of the text query handles these.
+  'thachi valley': { lat: 31.675, lng: 77.205, radiusM: 8_000 },
+  shimla: { lat: 31.1048, lng: 77.1734, radiusM: 10_000 },
+  chail: { lat: 30.9697, lng: 77.1975, radiusM: 6_000 },
+  mashobra: { lat: 31.1333, lng: 77.2333, radiusM: 6_000 },
+  bahu: { lat: 31.5662, lng: 77.39096, radiusM: 6_000 },
+  gushaini: { lat: 31.633, lng: 77.35, radiusM: 6_000 },
+  // Approximate: only source found is a trek-route marker, not a confirmed village point.
+  'bara bhangal': { lat: 32.3173, lng: 76.778, radiusM: 15_000 },
 };
 
 /** Place types we accept as lodging; anything else returned by a text search is skipped. */

@@ -13,9 +13,13 @@ import type { CreateJobDto, ListCandidatesDto, ListJobsDto, PutSettingsDto } fro
 const CANDIDATE_COLS = `id, discovery_source, external_place_id, discovered_at, discovery_state, discovery_destination,
   discovery_category, discovery_assigned_to, discovery_duplicate_of, claimed_at, claimed_by, status,
   draft_data#>>'{discovery,lat}' AS lat, draft_data#>>'{discovery,lng}' AS lng,
-  draft_data#>>'{property_details,title}' AS title, draft_data#>'{admin_only,contact}' AS contact`;
+  draft_data#>>'{property_details,title}' AS title, draft_data#>'{admin_only,contact}' AS contact,
+  disc_district, disc_tehsil, (draft_data#>>'{discovery,hasPhone}') = 'true' AS has_phone,
+  NULLIF(draft_data#>>'{property_details,dailyBaseRate}', '')::numeric AS price_per_night,
+  (SELECT count(*)::int FROM inquiries i WHERE i.candidate_listing_id = listings.id) AS request_count`;
 
 /** States that remove a discovered row from the public /stays grid. */
+const DEFAULT_CATEGORIES = ['homestay', 'cottage', 'guest house', 'resort'];
 const DISCOVERED_GRID_EXIT_STATES: readonly string[] = ['ARCHIVED', 'HOST_DECLINED', 'CONVERTED_TO_PROPERTY'];
 
 export function validCron(expr: string): boolean {
@@ -43,6 +47,34 @@ export class DiscoveryService {
     return this.ds.query('SELECT * FROM discovery_settings ORDER BY destination');
   }
 
+  /** The places list (discovery_places: name + district only), with how many discovered properties each holds. */
+  listDestinations() {
+    return this.ds.query(
+      `SELECT p.id, p.name, p.district, COALESCE(c.n, 0)::int AS properties
+         FROM discovery_places p
+         LEFT JOIN (SELECT discovery_destination AS d, count(*) AS n FROM listings WHERE is_discovered GROUP BY 1) c
+                ON c.d = p.name
+        ORDER BY p.name`);
+  }
+
+  async addDestination(name: string, district: string | undefined) {
+    const n = name.trim();
+    if (n.length < 2 || n.length > 80) throw new BadRequestException('Invalid place name.');
+    const rows = await this.ds.query(
+      `INSERT INTO discovery_places (name, district) VALUES ($1, $2)
+       ON CONFLICT (name) DO NOTHING RETURNING id, name, district`,
+      [n, district ?? null]);
+    if (!rows.length) throw new ConflictException('That place already exists.');
+    return { ...rows[0], properties: 0 };
+  }
+
+  async updateDestination(id: string, district: string | null) {
+    const rows = await this.ds.query(
+      `UPDATE discovery_places SET district = $2 WHERE id = $1 RETURNING id, name, district`, [id, district]);
+    if (!rows.length) throw new NotFoundException('Place not found.');
+    return rows[0];
+  }
+
   async putSettings(destination: string, dto: PutSettingsDto, adminId: string) {
     const dest = destination.trim();
     if (dest.length < 2 || dest.length > 80) throw new BadRequestException('Invalid destination.');
@@ -67,8 +99,12 @@ export class DiscoveryService {
   // ---- jobs ----
   async createJob(dto: { destination: string; categories?: string[]; maxNew?: number; idempotencyKey?: string }, createdBy: string | null) {
     const dest = dto.destination.trim();
+    // discovery_places is the only source of places: a search can only run for one that exists there.
+    const place = (await this.ds.query('SELECT 1 FROM discovery_places WHERE name=$1', [dest]))[0];
+    if (!place) throw new BadRequestException('Unknown place. Add it to the places list first.');
+    // Limits/categories are optional per-place settings; without them the defaults apply.
     const s = (await this.ds.query('SELECT categories, max_new_per_run FROM discovery_settings WHERE destination=$1', [dest]))[0];
-    const cats = dto.categories?.length ? dto.categories : s?.categories;
+    const cats = dto.categories?.length ? dto.categories : s?.categories ?? DEFAULT_CATEGORIES;
     if (!cats?.length) throw new BadRequestException('No categories: pass categories or configure the destination first.');
     const key = dto.idempotencyKey ?? `manual:${randomUUID()}`;
     const rows = await this.ds.query(
@@ -95,8 +131,6 @@ export class DiscoveryService {
 
   async runNow(destination: string, adminId: string) {
     const dest = destination.trim();
-    const s = (await this.ds.query('SELECT 1 FROM discovery_settings WHERE destination=$1', [dest]))[0];
-    if (!s) throw new NotFoundException('Unknown destination; save its settings first.');
     return this.createJob({ destination: dest }, adminId);
   }
 
@@ -156,17 +190,20 @@ export class DiscoveryService {
     return { items, total: count, page, pageSize: size };
   }
 
-  async candidateCounts(): Promise<{ destination: string; count: number }[]> {
-    return this.ds.query(
-      `SELECT discovery_destination AS destination, count(*)::int AS count
-         FROM listings WHERE is_discovered AND discovery_destination IS NOT NULL
-         GROUP BY discovery_destination`);
-  }
-
   async getCandidate(id: string) {
     const r = (await this.ds.query(`SELECT ${CANDIDATE_COLS} FROM listings WHERE id=$1 AND is_discovered`, [id]))[0];
     if (!r) throw new NotFoundException('Candidate not found.');
     return r;
+  }
+
+  /** Owner contact for ONE candidate, live from Google, for staff only. Returned to the caller, never stored or cached. */
+  async getCandidateContact(id: string) {
+    const r = (await this.ds.query(`SELECT external_place_id FROM listings WHERE id=$1 AND is_discovered`, [id]))[0];
+    if (!r) throw new NotFoundException('Candidate not found.');
+    if (!r.external_place_id) return { name: null, address: null, phone: null, mapsUrl: null };
+    const budget = Number(process.env.DISCOVERED_DETAILS_DAILY_BUDGET ?? 1000);
+    return (await this.client.getContact(r.external_place_id, budget).catch(() => null))
+      ?? { name: null, address: null, phone: null, mapsUrl: null };
   }
 
   async transition(id: string, to: string, adminId: string, note?: string) {

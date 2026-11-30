@@ -172,12 +172,15 @@ describe('hydrateListings', () => {
     expect(out[24].title).toBe('Homestay in Manali');
   });
 
-  it('sets the live title, a proxied first photo and the live rating, never address/reviews/mapsUrl', async () => {
+  it('sets the live title, proxied photos (one URL per Google photo, capped at 5) and the live rating, never address/reviews/mapsUrl', async () => {
     const { svc } = make();
     const [l] = (await settle(svc.hydrateListings([stub(1)], { hydrate: true }))) as any[];
     expect(l.title).toBe('Pine Cottage');
     expect(l.titleIsFallback).toBe(false);
-    expect(l.photos).toEqual([expect.objectContaining({ url: '/api/discovered/id-1/photo?i=0' })]);
+    expect(l.photos.map((p: { url: string }) => p.url)).toEqual([
+      '/api/discovered/id-1/photo?i=0',
+      '/api/discovered/id-1/photo?i=1',
+    ]);
     // The live Google rating is shown on the card (attributed, in memory only); no other Google text is copied.
     expect(l.rating).toBe(4.8);
     expect(l.reviewCount).toBe(120);

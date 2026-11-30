@@ -67,7 +67,8 @@ const PLACE_SQL = `COALESCE(NULLIF(trim(${pd('tehsil')}), ''), NULLIF(trim(${pd(
 
 /** Facet grouping when discovered rows are included: discovered rows use our own derived columns. */
 const DISTRICT_SQL_ALL = `CASE WHEN l.is_discovered THEN COALESCE(trim(l.disc_district), '') ELSE ${DISTRICT_SQL} END`;
-const PLACE_SQL_ALL = `CASE WHEN l.is_discovered THEN NULLIF(trim(l.disc_tehsil), '') ELSE ${PLACE_SQL} END`;
+/** Discovered rows group by the discovery place (district -> place); tehsil is not part of that model. */
+const PLACE_SQL_ALL = `CASE WHEN l.is_discovered THEN NULLIF(trim(l.discovery_destination), '') ELSE ${PLACE_SQL} END`;
 
 const COVER_PHOTO_SQL = `NULLIF(trim(${PD}->'photos'->0->>'url'), '')`;
 const COVER_SQL = `(array_agg(${COVER_PHOTO_SQL} ORDER BY l.created_at, l.id) FILTER (WHERE ${COVER_PHOTO_SQL} IS NOT NULL))[1]`;
@@ -348,7 +349,7 @@ export class ListingsService {
    */
   private discoveredFilterConds(params: ListingSearchParams, skip: FilterSkip = {}, forFacets = false): Cond[] | null {
     const noData =
-      params.category || params.minGuests || params.pets || params.moveIn || params.moveOut ||
+      params.minGuests || params.pets || params.moveIn || params.moveOut ||
       (!forFacets && (params.minPrice !== undefined || params.maxPrice !== undefined || params.bedrooms !== undefined || params.propertyType));
     if (noData) return null;
 
@@ -359,7 +360,14 @@ export class ListingsService {
       c.push({ sql: 'lower(l.disc_district) = :d_district', params: { d_district: params.district.toLowerCase() } });
     }
     if (params.tehsil && !skip.tehsil) {
-      c.push({ sql: 'lower(l.disc_tehsil) = :d_tehsil', params: { d_tehsil: params.tehsil.toLowerCase() } });
+      c.push({ sql: 'lower(l.discovery_destination) = :d_tehsil', params: { d_tehsil: params.tehsil.toLowerCase() } });
+    }
+    // A discovered home matches a category only if we have tagged it ourselves (property_details.categories); never inferred.
+    if (params.category) {
+      c.push({
+        sql: `COALESCE(l.draft_data->'property_details'->'categories', '[]'::jsonb) @> :d_category::jsonb`,
+        params: { d_category: JSON.stringify([params.category]) },
+      });
     }
     return c;
   }

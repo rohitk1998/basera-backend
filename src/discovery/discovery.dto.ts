@@ -2,6 +2,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf,
 } from 'class-validator';
+import { HP_DISTRICTS } from '../listings/hp-locations';
 import { DISCOVERY_STATES } from './discovery.constants';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -15,6 +16,16 @@ export class PutSettingsDto {
   /** Standard 5-field cron (UTC); null/'' clears the schedule. Validated again in the service. */
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() @MaxLength(100) schedule_cron?: string | null;
   @IsOptional() @IsBoolean() paused?: boolean;
+}
+
+export class CreateDestinationDto {
+  @Transform(trim) @IsString() @MinLength(2) @MaxLength(80) destination: string;
+  @IsOptional() @IsIn(HP_DISTRICTS as unknown as string[]) district?: string;
+}
+
+export class UpdateDestinationDto {
+  /** null clears the district. */
+  @ValidateIf((_o, v) => v !== null) @IsIn(HP_DISTRICTS as unknown as string[]) district: string | null;
 }
 
 export class CreateJobDto {

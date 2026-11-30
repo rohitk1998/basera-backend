@@ -5,7 +5,7 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/types';
 import { ResponseMessage } from '../common/decorators/response-message.decorator';
 import {
-  AssignDto, CreateJobDto, DuplicateDto, ListCandidatesDto, ListJobsDto, PutSettingsDto, RunNowDto, TransitionDto, UsageQueryDto,
+  AssignDto, CreateDestinationDto, CreateJobDto, UpdateDestinationDto, DuplicateDto, ListCandidatesDto, ListJobsDto, PutSettingsDto, RunNowDto, TransitionDto, UsageQueryDto,
 } from './discovery.dto';
 import { DiscoveryService } from './discovery.service';
 
@@ -24,6 +24,21 @@ export class DiscoveryController {
   @Put('settings/:destination')
   putSettings(@Param('destination') destination: string, @Body() dto: PutSettingsDto, @CurrentUser() u: AuthUser) {
     return this.svc.putSettings(destination, dto, u.userId);
+  }
+
+  @Get('destinations')
+  destinations() { return this.svc.listDestinations(); }
+
+  @ResponseMessage('Place added.')
+  @Post('destinations')
+  addDestination(@Body() dto: CreateDestinationDto) {
+    return this.svc.addDestination(dto.destination, dto.district);
+  }
+
+  @ResponseMessage('Place updated.')
+  @Patch('destinations/:id')
+  updateDestination(@Param('id', uuid) id: string, @Body() dto: UpdateDestinationDto) {
+    return this.svc.updateDestination(id, dto.district);
   }
 
   @Get('jobs')
@@ -58,12 +73,13 @@ export class DiscoveryController {
   @Get('candidates')
   candidates(@Query() q: ListCandidatesDto) { return this.svc.listCandidates(q); }
 
-  /** Discovered-listing count per destination, for the admin Destination dropdown. Declared before `:id` so it is not parsed as a UUID. */
-  @Get('candidates/counts')
-  candidateCounts() { return this.svc.candidateCounts(); }
-
   @Get('candidates/:id')
   candidate(@Param('id', uuid) id: string) { return this.svc.getCandidate(id); }
+
+  /** Live owner phone/name/address from Google, on demand, for staff. Never stored; throttled so it cannot be used to bulk-scrape (120/min covers a page of rows loading at once). */
+  @Throttle({ default: { ttl: 60_000, limit: 120 } })
+  @Get('candidates/:id/contact')
+  candidateContact(@Param('id', uuid) id: string) { return this.svc.getCandidateContact(id); }
 
   @ResponseMessage('Candidate state updated.')
   @Patch('candidates/:id/state')

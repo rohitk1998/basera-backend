@@ -65,3 +65,36 @@ describe('validCron', () => {
     expect(validCron('0 0 3 * * *')).toBe(false);
   });
 });
+
+describe('discovery_places is the only list of places', () => {
+  const build = (rows: { place?: any[]; other?: any[] }) => {
+    const ds = { query: jest.fn(async (sql: string, _params?: unknown[]) => {
+      if (/FROM discovery_places WHERE name=/.test(sql)) return rows.place ?? [];
+      return rows.other ?? [];
+    }) };
+    return { svc: new DiscoveryService(ds as any, { enqueue: jest.fn() } as any, {} as any, {} as any, {} as any), ds };
+  };
+
+  it('createJob refuses a place that is not in the table', async () => {
+    const { svc, ds } = build({ place: [] });
+    await expect(svc.createJob({ destination: 'Atlantis', categories: ['homestay'] }, 'admin')).rejects.toBeInstanceOf(BadRequestException);
+    expect(ds.query.mock.calls.some((c) => /INSERT INTO discovery_jobs/.test(c[0] as string))).toBe(false);
+  });
+
+  it('createJob works for a place with no settings row, using default categories', async () => {
+    const { svc, ds } = build({ place: [{ '?column?': 1 }], other: [{ id: 'j1' }] });
+    await svc.createJob({ destination: 'Sissu' }, 'admin');
+    const ins = ds.query.mock.calls.find((c) => /INSERT INTO discovery_jobs/.test(c[0] as string))!;
+    expect((ins[1] as unknown[])[1]).toEqual(['homestay', 'cottage', 'guest house', 'resort']);
+  });
+
+  it('addDestination reports a duplicate as 409', async () => {
+    const { svc } = build({ other: [] });
+    await expect(svc.addDestination('Manali', 'Kullu')).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('addDestination returns the new row with zero properties', async () => {
+    const { svc } = build({ other: [{ id: 'd1', name: 'Sissu', district: 'Lahaul and Spiti' }] });
+    await expect(svc.addDestination('  Sissu ', 'Lahaul and Spiti')).resolves.toMatchObject({ name: 'Sissu', properties: 0 });
+  });
+});

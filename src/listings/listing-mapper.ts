@@ -185,9 +185,9 @@ function researchFields(row: ListingEntity) {
 }
 
 export function discoveredToListing(row: ListingEntity): Listing {
-  const place = (row.disc_tehsil || row.disc_district || '').trim();
+  const place = (row.discovery_destination || row.disc_district || '').trim();
   const district = (row.disc_district || '').trim();
-  const tehsil = (row.disc_tehsil || '').trim();
+  const tehsil = (row.discovery_destination || '').trim();
   const pdTitle = (row.draft_data as Record<string, any> | null)?.property_details?.title;
   const ownTitle = typeof pdTitle === 'string' && pdTitle.trim() ? pdTitle.trim().slice(0, 120) : '';
   const hasCoords = typeof row.disc_lat === 'number' && typeof row.disc_lng === 'number';
