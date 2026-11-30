@@ -11,12 +11,13 @@ import { DiscoveryUsageService } from './discovery-usage.service';
 import { DiscoveredDetailsService } from './discovered-details.service';
 import { RedisModule } from '../redis/redis.module';
 import { GooglePlacesClient } from './google-places.client';
+import { DiscoveryMediaService } from './discovery-media.service';
 
 @Module({
   imports: [AuthModule, RedisModule],
   controllers: [DiscoveryController, DiscoveredPublicController],
   providers: [
-    DiscoveryUsageService, GooglePlacesClient, DiscoveredDetailsService, DiscoveryRunnerService, DiscoveryService, DiscoveryScheduler,
+    DiscoveryUsageService, GooglePlacesClient, DiscoveredDetailsService, DiscoveryMediaService, DiscoveryRunnerService, DiscoveryService, DiscoveryScheduler,
     ...workerProviders(DiscoveryProcessor),
   ],
   exports: [DiscoveryService, DiscoveredDetailsService, GooglePlacesClient],

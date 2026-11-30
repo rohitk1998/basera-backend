@@ -5,11 +5,20 @@ import { discoveredOpenSql } from './discovered-predicate';
 const ID = '11111111-1111-4111-8111-111111111111';
 const OPEN = discoveredOpenSql('');
 const row = { id: ID, external_place_id: 'place-aaaaaaaaaa', discovery_destination: 'Manali', lat: 32.2, lng: 77.1 };
+/** What `SELECT name, district FROM discovery_places` returns: the places table is the only town->district source. */
+const PLACES = [
+  { name: 'Manali', district: 'Kullu' }, { name: 'Bir', district: 'Kangra' },
+  { name: 'Dharamshala', district: 'Kangra' }, { name: 'Sainj Valley', district: 'Kullu' },
+];
 const D: any = { name: 'Pine Cottage', address: 'x', rating: 4.5, ratingCount: 3, mapsUrl: 'u', photoName: 'p/0', photoNames: ['p/0', 'p/1'], summary: 's', amenities: [], reviews: [] };
 
 function make(rows: any[] = [row]) {
   const sqls: { sql: string; params: any[] }[] = [];
-  const ds: any = { query: jest.fn(async (sql: string, params: any[] = []) => { sqls.push({ sql: sql.replace(/\s+/g, ' '), params }); return rows; }) };
+  const ds: any = { query: jest.fn(async (sql: string, params: any[] = []) => {
+    if (/FROM discovery_places/.test(sql)) return PLACES;
+    sqls.push({ sql: sql.replace(/\s+/g, ' '), params });
+    return rows;
+  }) };
   const places: any = { getPhoto: jest.fn(async () => ({ contentType: 'image/jpeg', body: Buffer.from('x') })) };
   const details: any = { get: jest.fn(async () => D) };
   const ctl = new DiscoveredPublicController(ds, places, details);
@@ -67,11 +76,15 @@ describe('DiscoveredPublicController', () => {
     await expect(t.ctl.photo(ID, t.res, '9')).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('keeps the legacy town->district filter for list()', async () => {
+  it('filters list() by district using the destinations table', async () => {
     const t = make();
     await t.ctl.list(undefined, undefined, 'Kangra');
     expect(t.sqls[0].params[0]).toEqual(expect.arrayContaining(['bir', 'dharamshala']));
     expect(t.sqls[0].params[0]).not.toContain('manali');
+    // A place added later (e.g. Sainj Valley) is filterable by district with no code change.
+    const kullu = make();
+    await kullu.ctl.list(undefined, undefined, 'Kullu');
+    expect(kullu.sqls[0].params[0]).toEqual(expect.arrayContaining(['manali', 'sainj valley']));
     const none: any = await make().ctl.list('atlantis');
     expect(none.items).toEqual([]);
   });
