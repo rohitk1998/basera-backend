@@ -44,7 +44,8 @@ import { AnalyticsModule } from './analytics/analytics.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
-    ScheduleModule.forRoot(),
+    // SCHEDULERS_ENABLED=false turns every @Cron job off (nothing enqueues or sweeps on a timer). Default: on.
+    ...(String(process.env.SCHEDULERS_ENABLED ?? 'true').toLowerCase() === 'false' ? [] : [ScheduleModule.forRoot()]),
     // NOTE: counters are in-process memory (per instance, reset on restart). A shared Redis store
     // needs a storage package (e.g. @nest-lab/throttler-storage-redis) which is not a dependency,
     // so with N replicas the effective limit is N x 60/min. Add that package to fix.

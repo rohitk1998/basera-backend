@@ -86,6 +86,8 @@ const envSchema = z.object({
     if (t === 'false' || t === '0') return false;
     return v;
   }, z.boolean().default(true)),
+  // false = no cron/timer jobs run (reminders, reconcile, escrow release, discovery schedules, place-details warmer). Default true.
+  SCHEDULERS_ENABLED: envBoolean,
   // Log every SQL statement (dev debugging only; parameters can contain PII).
   DB_LOG_QUERIES: envBoolean,
   DB_POOL_MAX: z.coerce.number().int().default(10),
