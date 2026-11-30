@@ -30,6 +30,8 @@ export class PaymentEntity {
     cashfree_split_order_id: string;
     splits: { vendor_id: string; amount: number }[];
     platform_amount: number;
+    /** True when the guest paid only the platform fee online: the whole payment is platform revenue, no host payout. */
+    fee_only?: boolean;
   } | null;
 
   @Column({ type: 'text', nullable: true })

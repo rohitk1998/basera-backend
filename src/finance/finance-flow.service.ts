@@ -53,9 +53,20 @@ export class FinanceFlowService {
   private async hostShare(p: FlowPayment, base: number, kind: string, manager?: EntityManager) {
     if (base <= 0) return;
     const b = await this.money(p.booking_id, manager);
-    const commission = commissionOn(base, b);
+    const feeOnly = await this.isFeeOnly(p.id, manager);
+    const commission = feeOnly ? base : commissionOn(base, b);
     await this.ledger.hostShare({ kind, paymentId: p.id, bookingId: p.booking_id, hostId: b.host_id, base, commission }, manager);
+    // A fee-only payment is entirely platform revenue; the host is paid by the guest at the property.
+    if (feeOnly) return;
     await this.payouts.createForPayment({ bookingId: p.booking_id, paymentId: p.id, hostId: b.host_id, amount: base - commission }, manager);
+  }
+
+  private async isFeeOnly(paymentId: string, manager?: EntityManager): Promise<boolean> {
+    const rows = await (manager ?? this.dataSource).query(
+      "select coalesce((cashfree_split_payload->>'fee_only')::boolean, false) as f from payments where id = $1",
+      [paymentId],
+    );
+    return rows[0]?.f === true;
   }
 
   /** Held funds released to the host (full amount). */

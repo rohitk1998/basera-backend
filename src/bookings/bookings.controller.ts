@@ -85,6 +85,11 @@ export class BookingsController {
     return this.bookingsService.pay(user.userId, id);
   }
 
+  @Get(':id/fee-quote')
+  feeQuote(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.bookingsService.feeQuote(user.userId, id);
+  }
+
   @Throttle({ default: { ttl: 60_000, limit: 30 } })
   @Get(':id/payment')
   paymentStatus(@CurrentUser() user: AuthUser, @Param('id') id: string) {

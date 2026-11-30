@@ -57,11 +57,13 @@ export class PaymentsService {
     hostId: string,
     hostPayoutAmount: number,
     platformCommission: number,
+    feeOnly = false,
   ): PaymentEntity['cashfree_split_payload'] {
     return {
       cashfree_split_order_id: `SIMULATED-${randomUUID()}`,
       splits: [{ vendor_id: `SIMULATED-VENDOR-${hostId}`, amount: hostPayoutAmount }],
       platform_amount: platformCommission,
+      ...(feeOnly ? { fee_only: true } : {}),
     };
   }
 
@@ -98,7 +100,7 @@ export class PaymentsService {
     bookingId: string,
     amount: number,
     orderId: string,
-    split: { hostId: string; hostPayoutAmount: number; platformCommission: number },
+    split: { hostId: string; hostPayoutAmount: number; platformCommission: number; feeOnly?: boolean },
   ): Promise<PaymentEntity> {
     const payment = this.paymentsRepo.create({
       booking_id: bookingId,
@@ -111,6 +113,7 @@ export class PaymentsService {
         split.hostId,
         split.hostPayoutAmount,
         split.platformCommission,
+        split.feeOnly,
       ),
     });
     try {

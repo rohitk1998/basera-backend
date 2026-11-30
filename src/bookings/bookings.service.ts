@@ -113,6 +113,7 @@ import { CalendarSyncService } from '../calendar-sync/calendar-sync.service';
 import { CashfreeService } from '../payments/cashfree.service';
 import { PaymentsService } from '../payments/payments.service';
 import { CommissionService } from '../finance/commission.service';
+import { platformFeeAmount } from '../finance/platform-fee.util';
 import { SupabaseProvider } from '../auth/supabase.provider';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { DisputeBookingDto } from './dto/dispute-booking.dto';
@@ -1174,6 +1175,7 @@ export class BookingsService {
         due_at_move_in: true,
         host_payout_amount: true,
         platform_commission: true,
+        gross_booking_amount: true,
       },
     });
     if (!booking) {
@@ -1252,10 +1254,13 @@ export class BookingsService {
       );
     }
 
+    // The guest pays only the platform fee online; the stay amount is paid to the host at the property.
+    const { platformFee } = await this.platformFeeFor(booking);
+
     const orderId = `bk_${id.replace(/-/g, '')}_${attempt}`;
     const order = await this.cashfree.createPgOrder({
       orderId,
-      amount: booking.due_at_move_in,
+      amount: platformFee,
       customerId: userId,
       customerPhone: phone,
       ...(guest?.email && EMAIL_SHAPE.test(guest.email)
@@ -1273,13 +1278,35 @@ export class BookingsService {
     if (existing) {
       await this.payments.replaceOrder(id, orderId, attempt);
     } else {
-      await this.payments.createPending(id, booking.due_at_move_in, orderId, {
+      await this.payments.createPending(id, platformFee, orderId, {
         hostId: booking.host_id,
-        hostPayoutAmount: booking.host_payout_amount,
-        platformCommission: booking.platform_commission,
+        hostPayoutAmount: 0,
+        platformCommission: platformFee,
+        feeOnly: true,
       });
     }
+    await this.bookingsRepo.update({ id }, { platform_commission: platformFee });
     return this.checkoutPayload(order.orderId, order.paymentSessionId);
+  }
+
+  /** What the guest pays online (the platform fee) and what they pay the host at the property. */
+  private async platformFeeFor(booking: { host_id: string; gross_booking_amount: number; due_at_move_in: number }) {
+    const feeRate = this.commission
+      ? await this.commission.resolvePlatformFeeBps(booking.host_id)
+      : { bps: Math.round((this.config.get<number>('PLATFORM_COMMISSION_PERCENTAGE') ?? 6) * 100), early: false };
+    const total = booking.gross_booking_amount || booking.due_at_move_in;
+    const platformFee = platformFeeAmount(total, feeRate.bps);
+    return { platformFee, rateBps: feeRate.bps, earlyHost: feeRate.early, total, payAtProperty: Math.max(0, booking.due_at_move_in - platformFee) };
+  }
+
+  async feeQuote(userId: string, id: string) {
+    const b = await this.bookingsRepo.findOne({
+      where: { id },
+      select: { guest_id: true, host_id: true, gross_booking_amount: true, due_at_move_in: true },
+    });
+    if (!b) throw new NotFoundException('Booking not found');
+    if (b.guest_id !== userId) throw new ForbiddenException('Forbidden');
+    return this.platformFeeFor(b);
   }
 
   private checkoutPayload(orderId: string, paymentSessionId: string) {

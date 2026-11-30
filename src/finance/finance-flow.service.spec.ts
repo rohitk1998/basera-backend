@@ -4,12 +4,13 @@ import { fakeLedgerDb } from './finance.test-utils';
 
 const P = { id: 'p1', booking_id: 'b1', amount: 1000, cashfree_order_id: 'bk_1' };
 
-function setup(booking: any) {
+function setup(booking: any, feeOnly = false) {
   const db = fakeLedgerDb();
   const ledger = new LedgerService(db.ds);
   const baseQuery = db.query;
   const query = jest.fn(async (sql: string, p: any[]) => {
     if (sql.includes('from bookings where id')) return [booking];
+    if (sql.includes('fee_only')) return [{ f: feeOnly }];
     if (sql.startsWith('update payouts')) return [];
     return baseQuery(sql, p);
   });
@@ -88,6 +89,17 @@ describe('FinanceFlowService', () => {
     await t.flow.onSplit(P, 200, undefined, 500);
     expect(t.refunds.request).not.toHaveBeenCalled();
     expect(t.audit.log).toHaveBeenCalledWith(null, 'split.redecision.manual_reconciliation', 'payment', 'p1', expect.anything(), undefined);
+    expect(t.db.groupsBalanced()).toBe(true);
+  });
+
+  it('a fee-only payment is all platform revenue: nothing is owed to the host and no payout is created', async () => {
+    const t = setup(booking(0), true);
+    const fee = { ...P, amount: 150 };
+    await t.flow.onHeld(fee);
+    await t.flow.onRelease(fee);
+    expect(t.db.balance('platform_commission')).toBe(150);
+    expect(t.db.balance('host_payable')).toBe(0);
+    expect(t.payouts.createForPayment).not.toHaveBeenCalled();
     expect(t.db.groupsBalanced()).toBe(true);
   });
 });

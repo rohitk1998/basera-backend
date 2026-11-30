@@ -83,4 +83,36 @@ export class CommissionService {
     const { total, is_active, rank } = rows[0] ?? { total: 0, is_active: false, rank: 0 };
     return is_active ? Number(rank) <= cap : Number(total) < cap;
   }
+
+  /**
+   * Platform fee the guest pays online to confirm a booking (the rest of the stay is paid to the host at the property).
+   * The first PLATFORM_FEE_EARLY_HOST_CAP hosts (default 100) pay PLATFORM_FEE_EARLY_BPS (default 1.5%); every later host
+   * pays the standard PLATFORM_COMMISSION_PERCENTAGE. "Host rank" = order of the host's first active property, where active
+   * means live or ever had a confirmed booking (same definition as the free-listing cap).
+   */
+  async resolvePlatformFeeBps(hostId: string, db: Pick<DataSource, 'query'> = this.dataSource): Promise<{ bps: number; early: boolean }> {
+    const earlyBps = Number(this.config.get('PLATFORM_FEE_EARLY_BPS') ?? 150);
+    const cap = Number(this.config.get('PLATFORM_FEE_EARLY_HOST_CAP') ?? 100);
+    const early = await this.isEarlyHost(hostId, cap, db);
+    return { bps: early ? earlyBps : this.envFallbackBps(), early };
+  }
+
+  async isEarlyHost(hostId: string, cap: number, db: Pick<DataSource, 'query'> = this.dataSource): Promise<boolean> {
+    const rows = await db.query(
+      `with active as (
+         select l.host_id, min(l.created_at) as first_at from listings l
+          where l.host_id is not null
+            and (l.status = 'live'
+              or exists (select 1 from bookings b join booking_events e on e.booking_id = b.id and e.to_status = 'confirmed'
+                          where b.listing_id = l.id))
+          group by l.host_id
+       )
+       select (select count(*)::int from active) as total,
+              exists (select 1 from active where host_id = $1) as is_active,
+              (select count(*)::int from active a where a.first_at <= (select first_at from active where host_id = $1)) as rank`,
+      [hostId],
+    );
+    const { total, is_active, rank } = rows[0] ?? { total: 0, is_active: false, rank: 0 };
+    return is_active ? Number(rank) <= cap : Number(total) < cap;
+  }
 }
