@@ -9,6 +9,7 @@ export type PhotoEvidence = {
   capture?: CaptureRecord;
 
   bypassed?: true;
+  uploaded?: true;
 };
 
 export type WalkthroughEvidence = {
@@ -21,6 +22,7 @@ export type WalkthroughEvidence = {
   videoUrl?: string;
 
   bypassed?: true;
+  uploaded?: true;
 };
 
 export type CaptureEvidence = {
@@ -57,7 +59,10 @@ export function evaluateCaptureEvidence(draft: Record<string, any>): CaptureEvid
     if (isCaptureRecord(check?.capture)) {
       const capture = measure(check!.capture as CaptureRecord);
       walkthrough.capture = capture;
-      if (check?.bypassed === true || capture.bypassed === true) {
+      if (capture.uploaded === true) {
+        walkthrough.uploaded = true;
+        walkthrough.state = 'captured';
+      } else if (check?.bypassed === true || capture.bypassed === true) {
         walkthrough.bypassed = true;
         walkthrough.state = 'captured';
       } else {
@@ -77,6 +82,7 @@ export function evaluateCaptureEvidence(draft: Record<string, any>): CaptureEvid
       const record = stored[url];
       if (!isCaptureRecord(record)) return [{ url, room, state: 'legacy' }];
       const capture = measure(record);
+      if (capture.uploaded === true) return [{ url, room, state: 'captured', capture, uploaded: true }];
       if (capture.bypassed === true) return [{ url, room, state: 'captured', capture, bypassed: true }];
       return [{ url, room, state: isWithinTolerance(capture) ? 'captured' : 'out_of_range', capture }];
     },

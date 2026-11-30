@@ -37,6 +37,8 @@ import {
 import {
   assessCapture,
   bypassedCaptureRecord,
+  isUploadClaim,
+  uploadedCaptureRecord,
   isCaptureRecord,
   isWithinTolerance,
   parseCaptureClaim,
@@ -137,7 +139,7 @@ const baseMimeType = (mimetype: string) => mimetype.split(';')[0].trim().toLower
 const MAX_CLIENT_DURATION_SECONDS = 60 * 60;
 
 const CAPTURE_REQUIRED_MESSAGE =
-  'Photos and the walkthrough video must be taken with the in-app camera. Remove this one and capture it again.';
+  'Each photo needs either in-app camera details or to be sent as an upload. Remove this one and add it again.';
 const VIDEO_MAX_BYTES = 150 * 1024 * 1024;
 
 const EDITABLE_STATUSES = ['draft', 'changes_needed', 'rejected', 'live'];
@@ -299,6 +301,7 @@ export class HostListingsService implements OnModuleDestroy {
 
     const label = (i: number) => (files.length > 1 ? `Photo ${i + 1}: ` : '');
     const records: CaptureRecord[] = captures.map((raw, i) => {
+      if (isUploadClaim(raw)) return uploadedCaptureRecord('photo', pin);
       if (this.locationBypass) return bypassedCaptureRecord('photo', pin, raw);
       if (!pin) throw new BadRequestException('Drop the pin on the map before taking photos.');
       const claim = parseCaptureClaim(raw);
@@ -310,7 +313,7 @@ export class HostListingsService implements OnModuleDestroy {
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       if (!PHOTO_ALLOWED_TYPES[baseMimeType(file.mimetype)]) {
-        throw new BadRequestException(label(i) + 'Unsupported file type. Photos must be taken with the in-app camera.');
+        throw new BadRequestException(label(i) + 'Unsupported file type. Use a JPEG photo.');
       }
       if (file.size > PHOTO_MAX_BYTES) {
         throw new PayloadTooLargeException(
@@ -324,7 +327,7 @@ export class HostListingsService implements OnModuleDestroy {
       }
 
       if (!(file.buffer[0] === 0xff && file.buffer[1] === 0xd8 && file.buffer[2] === 0xff)) {
-        throw new BadRequestException(label(i) + 'This file is not a JPEG photo. Take the photo with the in-app camera.');
+        throw new BadRequestException(label(i) + 'This file is not a JPEG photo. Use a JPEG image.');
       }
     }
 
@@ -421,9 +424,12 @@ export class HostListingsService implements OnModuleDestroy {
 
     let tempFileHandedOff = false;
     try {
-      const bypass = this.locationBypass;
+      const uploaded = isUploadClaim(captureRaw);
+      const bypass = this.locationBypass && !uploaded;
       let capture: CaptureRecord;
-      if (bypass) {
+      if (uploaded) {
+        capture = uploadedCaptureRecord('video', pinIn);
+      } else if (bypass) {
         if (!captureRaw || typeof captureRaw !== 'object' || Array.isArray(captureRaw)) {
           return {
             passed: false,
@@ -491,7 +497,7 @@ export class HostListingsService implements OnModuleDestroy {
           };
         }
 
-        const assessment = assessWalkthroughMetadata(tags, durationSeconds, Date.now(), { capturedInApp: true });
+        const assessment = assessWalkthroughMetadata(tags, durationSeconds, Date.now(), { capturedInApp: !uploaded });
         if (assessment.failure) {
           return { passed: false, reason: assessment.failure, durationSeconds };
         }

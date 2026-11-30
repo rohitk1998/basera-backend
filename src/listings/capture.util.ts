@@ -41,6 +41,9 @@ export type CaptureRecord = {
   source: 'device_reported';
 
   bypassed?: true;
+
+  /** The file was uploaded from the device (gallery/camera app), not taken with the in-app camera. No location was read. */
+  uploaded?: true;
 };
 
 export type CaptureAssessment = { ok: true; record: CaptureRecord } | { ok: false; reason: string };
@@ -150,6 +153,24 @@ export function withDistanceFrom(record: CaptureRecord, pin: { lat: number; lng:
 
 export function isWithinTolerance(record: CaptureRecord): boolean {
   return record.bypassed === true || record.distanceFromPinM <= WALKTHROUGH_GPS_TOLERANCE_METRES;
+}
+
+/** The client marks a gallery/file upload with { uploaded: true } instead of location details. */
+export function isUploadClaim(raw: unknown): boolean {
+  return !!raw && typeof raw === 'object' && !Array.isArray(raw) && (raw as Record<string, unknown>).uploaded === true;
+}
+
+/**
+ * Evidence record for a file the host uploaded instead of capturing in-app. Nothing about where it was taken is known,
+ * so it is pinned to the listing's own pin (distance 0) and flagged `uploaded`, so no screen presents it as a
+ * device-reported location.
+ */
+export function uploadedCaptureRecord(
+  kind: CaptureKind,
+  pin: { lat: number; lng: number } | undefined,
+  now = Date.now(),
+): CaptureRecord {
+  return { ...bypassedCaptureRecord(kind, pin, undefined, now), uploaded: true };
 }
 
 export const BYPASS_FALLBACK_POINT = { lat: 31.1048, lng: 77.1734 };
