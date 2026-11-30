@@ -88,7 +88,6 @@ describe('flag on: where clause', () => {
   });
 
   it.each([
-    ['category', { category: 'views' }],
     ['guests', { guests: '2' }],
     ['pets', { pets: '1' }],
     ['minPrice', { minPrice: '1000' }],
@@ -106,25 +105,39 @@ describe('flag on: where clause', () => {
     expect(w).not.toMatch(/disc_/);
   });
 
+  it('category keeps the discovered arm but only for homes we tagged with it', async () => {
+    const h = harness();
+    await h.service.findLive(flagOn({ category: 'views' }));
+    const w = h.allWheres().join(' | ');
+    expect(w).toContain(OWNER_ARM);
+    expect(w).toContain(GRID);
+    expect(w).toContain("l.draft_data->'property_details'->'categories'");
+    expect(w).toContain(':d_category');
+  });
+
   it('district and tehsil use lower(l.disc_*) with d_ params, separate from the owner params', async () => {
     const h = harness();
     await h.service.findLive(flagOn({ district: 'kullu', tehsil: 'Manali' }));
     const w = h.allWheres();
     expect(w).toContain('lower(l.disc_district) = :d_district');
-    expect(w).toContain('lower(l.disc_tehsil) = :d_tehsil');
+    expect(w).toContain('lower(l.discovery_destination) = :d_tehsil');
     const params = Object.assign({}, ...h.qbs.map((q) => q.params));
     expect(params.d_district).toBe('kullu');
     expect(params.d_tehsil).toBe('manali');
     expect(params.district).toBe('kullu'); // owner arm keeps its own name
   });
 
-  it('q matches only our own location columns, never title, name or address', async () => {
+  it('q matches our own location columns and researched property_details fields, never Google data', async () => {
     const h = harness();
     await h.service.findLive(flagOn({ q: 'kasol' }));
     const disc = h.allWheres().filter((s) => s.includes('l.disc_district ILIKE'));
     expect(disc.length).toBeGreaterThan(0);
     for (const s of disc) {
-      expect(s).not.toMatch(/title|name|address|draft_data|description/i);
+      // Same fields live stays search, read from our own property_details (title, town, tehsil, district, city,
+      // locality, streetAddress). Nothing Google-sourced (name, address, description, rating) is ever a column here.
+      expect(s).toContain("l.draft_data->'property_details'->>'title' ILIKE");
+      expect(s).toContain("l.draft_data->'property_details'->>'streetAddress' ILIKE");
+      expect(s).not.toMatch(/description|mapsUrl|rating|l\.name\b|l\.address\b/i);
       expect(s).toContain('l.discovery_destination ILIKE');
       expect(s).toContain('l.disc_tehsil ILIKE');
       expect(s).toMatch(/lower\(l\.disc_district\) = :d_q/); // alias pair arm (kasol -> Kullu / Bhuntar)
@@ -235,8 +248,8 @@ describe('discoveredToListing', () => {
     for (const k of ['host', 'phone', 'address', 'mapsUrl', 'booking', 'bookingId']) expect(l).not.toHaveProperty(k);
   });
 
-  it('falls back to the district when there is no tehsil, and to null coords when missing', () => {
-    const l: any = discoveredToListing({ ...discRow, disc_tehsil: null, disc_lat: null, disc_lng: null });
+  it('falls back to the district when there is no discovery place, and to null coords when missing', () => {
+    const l: any = discoveredToListing({ ...discRow, discovery_destination: null, disc_lat: null, disc_lng: null });
     expect(l.title).toBe('Homestay in Kullu');
     expect(l.town).toBe('Kullu');
     expect(l.fullLocation).toBe('Kullu');
@@ -275,7 +288,7 @@ describe('facets with discovered stays', () => {
     await h.service.findLive(flagOn({ facets: '1' }));
     const sql = h.qbs.flatMap((q) => [...q.selects, ...q.groups]).join(' ');
     expect(sql).toContain('l.disc_district');
-    expect(sql).toContain('l.disc_tehsil');
+    expect(sql).toContain('l.discovery_destination');
     expect(sql).toMatch(/FILTER \(WHERE NOT l\.is_discovered/);
     expect(sql).toContain('verified_count');
   });

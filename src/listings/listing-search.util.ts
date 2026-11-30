@@ -202,8 +202,10 @@ export function buildTextCondition(q: string | undefined, prefix = 'q'): SqlCond
 }
 
 /**
- * Text condition for discovered rows. Only our own derived location columns and the discovery
- * destination are searched: never title, name or address. Param names carry a d_ prefix.
+ * Text condition for discovered rows: the same property_details fields live stays search (SEARCH_FIELDS: title, town,
+ * tehsil, district, city, locality, streetAddress), plus our derived location columns and the discovery destination.
+ * property_details is our own researched data (absent on most discovered rows, where those fields simply do not
+ * match); Google's name, address and text are never searched. Param names carry a d_ prefix.
  */
 export function buildDiscoveredTextCondition(q: string | undefined, prefix = 'd_q'): SqlCondition | null {
   const words = q ? queryWords(q) : [];
@@ -218,7 +220,10 @@ export function buildDiscoveredTextCondition(q: string | undefined, prefix = 'd_
     n++;
     params[start] = `${escapeLike(word)}%`;
     params[inside] = `% ${escapeLike(word)}%`;
-    return `(l.disc_district ILIKE :${start} OR l.disc_tehsil ILIKE :${start} OR l.disc_tehsil ILIKE :${inside} OR l.discovery_destination ILIKE :${start})`;
+    // `inside` also applies to the district and the place name, so a later word of a multi-word name matches
+    // ("pass" in "Chanshal Pass", "spiti" in "Lahaul and Spiti"), not only the first word.
+    const researched = SEARCH_FIELDS.map((f) => `${pd(f)} ILIKE :${start} OR ${pd(f)} ILIKE :${inside}`).join(' OR ');
+    return `(l.disc_district ILIKE :${start} OR l.disc_district ILIKE :${inside} OR l.disc_tehsil ILIKE :${start} OR l.disc_tehsil ILIKE :${inside} OR l.discovery_destination ILIKE :${start} OR l.discovery_destination ILIKE :${inside} OR ${researched})`;
   };
 
   const unitSql = splitQueryUnits(words).map((unit) => {
@@ -229,7 +234,7 @@ export function buildDiscoveredTextCondition(q: string | undefined, prefix = 'd_
     n++;
     params[d] = unit.alias.district.toLowerCase();
     params[t] = unit.alias.tehsil.toLowerCase();
-    return `((${text}) OR (lower(l.disc_district) = :${d} AND lower(l.disc_tehsil) = :${t}))`;
+    return `((${text}) OR (lower(l.disc_district) = :${d} AND lower(l.discovery_destination) = :${t}))`;
   });
 
   return { sql: `(${unitSql.join(' AND ')})`, params };

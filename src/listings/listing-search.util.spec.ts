@@ -1,6 +1,7 @@
 import {
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
+  buildDiscoveredTextCondition,
   buildTextCondition,
   canonicalDistrict,
   clampPagination,
@@ -179,5 +180,26 @@ describe('discovered / hydrate parsing', () => {
   it('an owner-only query does not gain a truthy includeDiscovered', () => {
     const p = normalizeListingSearch({ q: 'kasol', facets: '1' });
     expect(p.includeDiscovered).toBeFalsy();
+  });
+});
+
+describe('buildDiscoveredTextCondition: later words of a multi-word name', () => {
+  it('lets every word match inside the place name or district, not only the start', () => {
+    const c = buildDiscoveredTextCondition('chanshal pass')!;
+    expect(c.sql).toContain('l.discovery_destination ILIKE :d_qw');
+    expect(c.sql).toContain('l.disc_district ILIKE :d_qw');
+    // "pass" is matched as a word inside the name, with a leading space.
+    expect(Object.values(c.params)).toContain('% pass%');
+    expect(Object.values(c.params)).toContain('pass%');
+  });
+});
+
+describe('buildDiscoveredTextCondition: same property fields as live stays', () => {
+  it('also searches title, town, tehsil, district, city, locality and streetAddress', () => {
+    const c = buildDiscoveredTextCondition('casa bella')!;
+    for (const f of ['title', 'town', 'tehsil', 'district', 'city', 'locality', 'streetAddress']) {
+      expect(c.sql).toContain(`->>'${f}' ILIKE :d_qs0`);
+    }
+    expect(c.sql).toContain('l.discovery_destination ILIKE :d_qs0');
   });
 });
