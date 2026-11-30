@@ -3,6 +3,7 @@ import {
   IsBoolean,
   IsInt,
   IsOptional,
+  IsUUID,
   IsString,
   Matches,
   Max,
@@ -63,6 +64,11 @@ export class QueueQueryDto {
   @IsOptional()
   @IsString()
   status?: string;
+
+  /** One person's cases only (the user detail screen). */
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
 
   @IsOptional()
   @IsString()

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AdminGuard } from '../auth/admin.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/types';
@@ -63,6 +63,11 @@ export class AdminController {
     const parsedPage = page ? Number.parseInt(page, 10) || 1 : 1;
     const parsedPageSize = pageSize ? Math.min(Number.parseInt(pageSize, 10) || 20, 100) : 20;
     return this.adminService.getUsers(role, q, parsedPage, parsedPageSize);
+  }
+
+  @Get('users/:id')
+  getUserDetail(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.adminService.getUserDetail(id);
   }
 
   @ResponseMessage((_r, req) => (req.body?.isHost ? 'User is now a host.' : 'Host access removed from this user.'))

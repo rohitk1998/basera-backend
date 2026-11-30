@@ -203,7 +203,7 @@ export const AUTOMATIONS: AutomationDef[] = [
       args: [minThreshold(arr(p, 'thresholdsHours'))],
     }),
     data: (r) => ({
-      link: '/admin?tab=idcheck',
+      link: '/admin?tab=users',
       pushTitle: 'Verification awaiting review',
       pushBody: `A host verification has been waiting ${Math.floor(Number(r.age_hours))}h.`,
     }),

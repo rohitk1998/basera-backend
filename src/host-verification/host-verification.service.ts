@@ -72,7 +72,7 @@ export type ApproveInput = {
   notExpiredConfirmed?: boolean;
 };
 
-export type QueueParams = { status?: string; q?: string; page?: number; pageSize?: number };
+export type QueueParams = { status?: string; q?: string; page?: number; pageSize?: number; userId?: string };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -336,10 +336,12 @@ export class HostVerificationService {
   // ------------------------------------------------------------------ admin side
 
   async listQueue(params: QueueParams) {
+    // 'all' is for one person's history (the user detail screen); the queue itself never asks for it.
     const wanted =
-      params.status && ['submitted', 'approved', 'rejected', 'expired'].includes(params.status)
+      params.status && ['submitted', 'approved', 'rejected', 'expired', 'all'].includes(params.status)
         ? params.status
         : 'submitted';
+    const userId = params.userId && UUID_RE.test(params.userId) ? params.userId : null;
     const pageSize = Math.min(50, Math.max(1, Math.floor(params.pageSize ?? 10)));
     const page = Math.max(1, Math.floor(params.page ?? 1));
     const term = params.q?.trim().slice(0, 100);
@@ -354,12 +356,14 @@ export class HostVerificationService {
               count(*) OVER() AS total
          FROM host_verification_cases c
          JOIN users u ON u.id = c.user_id
-        WHERE c.status = $1
+        WHERE ($1 = 'all' OR c.status = $1)
           AND ($2::text IS NULL OR u.full_name ILIKE $2 OR u.email ILIKE $2)
+          AND ($5::uuid IS NULL OR c.user_id = $5::uuid)
+          AND ($1 <> 'all' OR c.submitted_at IS NOT NULL)
         ORDER BY CASE WHEN c.status = 'submitted' THEN c.submitted_at END ASC NULLS LAST,
-                 c.reviewed_at DESC NULLS LAST
+                 c.reviewed_at DESC NULLS LAST, c.submitted_at DESC NULLS LAST
         LIMIT $3 OFFSET $4`,
-      [wanted, like, pageSize, (page - 1) * pageSize],
+      [wanted, like, pageSize, (page - 1) * pageSize, userId],
     );
     const now = Date.now();
     return {

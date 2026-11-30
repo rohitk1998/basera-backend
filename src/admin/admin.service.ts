@@ -518,7 +518,7 @@ export class AdminService {
   }
 
   async getStats() {
-    const [statusCounts, totalUsers, geoLockRow] = await Promise.all([
+    const [statusCounts, totalUsers, geoLockRow, people, inventory] = await Promise.all([
       this.listings
         .createQueryBuilder('l')
         .select('l.status', 'status')
@@ -526,7 +526,10 @@ export class AdminService {
         .where('l.is_discovered = false')
         .groupBy('l.status')
         .getRawMany<{ status: string; count: string }>(),
-      this.profiles.count(),
+      this.profiles
+        .createQueryBuilder('u')
+        .where("COALESCE(u.role, '') <> 'admin'")
+        .getCount(),
       this.listings
         .createQueryBuilder('l')
         .select('COUNT(*)', 'total')
@@ -535,7 +538,18 @@ export class AdminService {
           'passed',
         )
         .where("l.status <> 'draft'")
+        .andWhere('l.is_discovered = false')
         .getRawOne<{ total: string; passed: string }>(),
+      this.profiles
+        .createQueryBuilder('u')
+        .select(`COUNT(*) FILTER (WHERE u."isHost" = true AND COALESCE(u.role, '') <> 'admin')`, 'hosts')
+        .addSelect(`COUNT(*) FILTER (WHERE u."isHost" = false AND COALESCE(u.role, '') <> 'admin')`, 'guests')
+        .getRawOne<{ hosts: string; guests: string }>(),
+      this.listings
+        .createQueryBuilder('l')
+        .select('COUNT(*) FILTER (WHERE l.is_discovered = false AND l.claimed_at IS NOT NULL)', 'claimed')
+        .addSelect(`COUNT(*) FILTER (WHERE l.is_discovered = true AND l.status = 'discovered')`, 'discovered')
+        .getRawOne<{ claimed: string; discovered: string }>(),
     ]);
 
     const byStatus = new Map(statusCounts.map((r) => [r.status, Number(r.count)]));
@@ -553,6 +567,10 @@ export class AdminService {
         changesNeeded,
         draftProperties,
         totalUsers,
+        hostCount: Number(people?.hosts ?? 0),
+        guestCount: Number(people?.guests ?? 0),
+        claimedListings: Number(inventory?.claimed ?? 0),
+        discoveredListings: Number(inventory?.discovered ?? 0),
         geoLock: { passed: Number(geoLockRow?.passed ?? 0), total: Number(geoLockRow?.total ?? 0) },
       },
     };
@@ -593,6 +611,14 @@ export class AdminService {
       : [];
 
     const countMap = new Map(listingCountRows.map((r) => [r.host_id, Number(r.count)]));
+    // Host ID cases waiting for a decision, so the user list can flag who needs review.
+    const pendingIdRows: { user_id: string }[] = hostIds.length > 0
+      ? await this.profiles.manager.query(
+          `SELECT DISTINCT user_id FROM host_verification_cases WHERE status = 'submitted' AND user_id = ANY($1::uuid[])`,
+          [hostIds],
+        )
+      : [];
+    const pendingId = new Set(pendingIdRows.map((r) => r.user_id));
 
     let users = profiles.map((p) => {
       const isHost = resolveIsHost(p);
@@ -604,14 +630,14 @@ export class AdminService {
         phone: p.phone || '',
         isHost,
         isAdmin,
-        tier: 1,
-        trustScore: 70,
+        // Real, not placeholder: 0 nothing verified, 1 email verified, 2 ID + selfie verified.
+        tier: (p.is_id_verified && p.selfie_uploaded_at ? 2 : p.email_verified_at ? 1 : 0) as 0 | 1 | 2,
         joinedYear: p.created_at ? new Date(p.created_at).getFullYear() : 2026,
         avatarSeed: p.id.slice(0, 8),
         avatarUrl: p.avatar_url || undefined,
         status: 'active' as const,
         propertiesCount: countMap.get(p.id) || 0,
-        kycStatus: (p.selfie_uploaded_at && p.is_id_verified ? 'verified' : 'not_submitted') as
+        kycStatus: (p.selfie_uploaded_at && p.is_id_verified ? 'verified' : pendingId.has(p.id) ? 'in_review' : 'not_submitted') as
           | 'verified'
           | 'in_review'
           | 'not_submitted',
@@ -646,6 +672,82 @@ export class AdminService {
     };
 
     return { users, counts, total, page, pageSize };
+  }
+
+  /**
+   * One account, for the admin detail drawer. Read-only. Deliberately omits password/refresh/FCM data, ID-number
+   * hashes and document/selfie storage paths: admins see verification outcome, not raw identity material.
+   */
+  async getUserDetail(id: string) {
+    const p = await this.profiles.findOne({ where: { id } });
+    if (!p || p.role === 'admin') throw new NotFoundException('User not found.');
+
+    const q = <T = any>(sql: string, args: unknown[] = []): Promise<T[]> => this.profiles.manager.query(sql, args);
+    const [cases, listings, asGuest, asHost, recent] = await Promise.all([
+      q(`SELECT status, doc_type, face_score, face_status, duplicate_flag, rejection_reason, submitted_at, reviewed_at,
+                purged_at, expires_at, created_at
+           FROM host_verification_cases WHERE user_id = $1 ORDER BY created_at DESC LIMIT 5`, [id]),
+      q(`SELECT id, status, is_discovered, draft_data#>>'{property_details,title}' AS title,
+                COALESCE(disc_district, draft_data#>>'{property_details,district}') AS district, created_at
+           FROM listings WHERE host_id = $1 ORDER BY created_at DESC LIMIT 50`, [id]),
+      q(`SELECT status, count(*)::int AS n, COALESCE(sum(gross_booking_amount),0)::bigint AS gross
+           FROM bookings WHERE guest_id = $1 GROUP BY status`, [id]),
+      q(`SELECT status, count(*)::int AS n, COALESCE(sum(host_payout_amount),0)::bigint AS payout
+           FROM bookings WHERE host_id = $1 GROUP BY status`, [id]),
+      q(`SELECT id, reference, status, listing_id, guest_id, host_id, move_in, move_out, gross_booking_amount, created_at
+           FROM bookings WHERE guest_id = $1 OR host_id = $1 ORDER BY created_at DESC LIMIT 10`, [id]),
+    ]);
+
+    const sum = (rows: { status: string; n: number }[]) => ({
+      total: rows.reduce((a, r) => a + r.n, 0),
+      byStatus: Object.fromEntries(rows.map((r) => [r.status, r.n])),
+    });
+    const listingStatuses: Record<string, number> = {};
+    for (const l of listings) listingStatuses[l.status] = (listingStatuses[l.status] ?? 0) + 1;
+
+    return {
+      success: true,
+      user: {
+        id: p.id,
+        name: p.full_name || p.email?.split('@')[0] || 'Unknown',
+        email: p.email,
+        phone: p.phone,
+        avatarUrl: p.avatar_url,
+        role: resolveIsHost(p) ? 'host' : 'guest',
+        hostKind: p.host_kind,
+        gst: p.gst,
+        languages: p.languages ?? [],
+        preferredLocale: p.preferred_locale,
+        joinedAt: p.created_at,
+        emailVerifiedAt: p.email_verified_at,
+        banned: !!p.banned_at,
+        bannedAt: p.banned_at,
+      },
+      verification: {
+        idVerified: !!p.is_id_verified,
+        idDocType: p.id_doc_type,
+        idVerifiedAt: p.id_verified_at,
+        selfieUploadedAt: p.selfie_uploaded_at,
+        latestCase: cases[0] ?? null,
+        cases,
+      },
+      listings: {
+        total: listings.length,
+        byStatus: listingStatuses,
+        items: listings.map((l) => ({
+          id: l.id, title: l.title || (l.is_discovered ? 'Discovered listing' : 'Untitled listing'),
+          status: l.status, district: l.district, createdAt: l.created_at,
+        })),
+      },
+      bookings: {
+        asGuest: { ...sum(asGuest), grossRupees: asGuest.reduce((a, r) => a + Number(r.gross), 0) },
+        asHost: { ...sum(asHost), payoutRupees: asHost.reduce((a, r) => a + Number(r.payout), 0) },
+        recent: recent.map((b) => ({
+          id: b.id, reference: b.reference, status: b.status, role: b.guest_id === id ? 'guest' : 'host',
+          moveIn: b.move_in, moveOut: b.move_out, amount: b.gross_booking_amount, createdAt: b.created_at,
+        })),
+      },
+    };
   }
 
   async setIsHost(id: string, isHost: unknown) {

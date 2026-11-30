@@ -191,9 +191,20 @@ describe('queue', () => {
     const old = new Date(Date.now() - 50 * 3600_000);
     dataSource.query.mockResolvedValue([{ id: 'c1', user_id: 'u1', status: 'submitted', submitted_at: old, attempts: '2', duplicate_flag: true, total: '23' }]);
     const res = await svc.listQueue({ q: '50%_x', page: 3, pageSize: 10 });
-    expect(dataSource.query.mock.calls[0]![1]).toEqual(['submitted', '%50\\%\\_x%', 10, 20]);
+    expect(dataSource.query.mock.calls[0]![1]).toEqual(['submitted', '%50\\%\\_x%', 10, 20, null]);
     expect(res.total).toBe(23);
     expect(res.items[0]).toMatchObject({ attempts: 2, duplicateFlag: true, sla: 'overdue' });
+  });
+
+  it('filters to one person only for a valid user id, and ignores a malformed one', async () => {
+    const { svc, dataSource } = build();
+    dataSource.query.mockResolvedValue([]);
+    const id = '11111111-2222-3333-4444-555555555555';
+    await svc.listQueue({ status: 'all', userId: id });
+    expect(dataSource.query.mock.calls[0]![1]).toEqual(['all', null, 10, 0, id]);
+    dataSource.query.mockClear();
+    await svc.listQueue({ status: 'all', userId: "x'; DROP TABLE users;--" });
+    expect(dataSource.query.mock.calls[0]![1]).toEqual(['all', null, 10, 0, null]);
   });
 });
 
