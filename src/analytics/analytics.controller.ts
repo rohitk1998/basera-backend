@@ -43,6 +43,11 @@ export class AnalyticsController {
     return this.service.overview(q.from, q.to, q.refresh === true);
   }
 
+  @Get('series')
+  series(@Query() q: AnalyticsQueryDto) {
+    return this.service.series(q.from, q.to, q.refresh === true);
+  }
+
   @Get('acquisition-costs')
   listCosts() {
     return this.service.listCosts();

@@ -76,6 +76,34 @@ describe('AnalyticsService', () => {
     expect(r.metrics.claims_approved).toMatchObject({ value: null, unavailable: 'error' });
   });
 
+  it('binds no parameters for point-in-time metrics that use no $1/$2 (Postgres rejects extra ones)', async () => {
+    const ds = {
+      query: jest.fn(async (sql: string, args: any[] = []) => {
+        if (sql.includes('to_regclass')) return (args[0] as string[]).map((t) => ({ t, present: true }));
+        const used = (sql.match(/\$\d/g) ?? []).length ? 2 : 0;
+        if (args.length !== used) throw new Error(`bind message supplies ${args.length} parameters, but prepared statement requires ${used}`);
+        return [{ value: '7' }];
+      }),
+    };
+    const r: any = await new AnalyticsService(ds as any).section('acquisition');
+    expect(r.metrics.unclaimed_candidates.value).toBe(7);
+    expect(r.metrics.published_bookable.value).toBe(7);
+  });
+
+  it('series: zero-filled UTC days per windowed count metric, skipping missing tables', async () => {
+    const ds = {
+      query: jest.fn(async (sql: string, args: any[] = []) => {
+        if (sql.includes('to_regclass')) return (args[0] as string[]).map((t) => ({ t, present: t !== 'bookings' }));
+        if (sql.includes('FROM listings')) return [{ day: '2026-11-02', n: '5' }];
+        return [];
+      }),
+    };
+    const r: any = await new AnalyticsService(ds as any).series('2026-11-01', '2026-11-03');
+    expect(r.days).toEqual(['2026-11-01', '2026-11-02', '2026-11-03']);
+    expect(r.series.discovered_candidates).toEqual([0, 5, 0]);
+    expect(r.series.bookings_requested).toBeUndefined();
+  });
+
   it('caches 60s and admins can bust the cache', async () => {
     const ds = mkDs(['listings', 'host_leads', 'property_claims', 'listing_status_history']);
     const c = cache();

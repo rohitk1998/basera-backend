@@ -26,6 +26,8 @@ export interface MetricSpec {
   definition: MetricDefinition;
   requires: string[];
   build(): string;
+  /** Windowed count metrics can also be charted per day: the table and timestamp column they count. */
+  series?: { table: string; col: string; extra?: string };
 }
 
 export interface MetricResult {
@@ -46,6 +48,12 @@ const W = 'created in [from, to)';
 const count = (table: string, col: string, extra = '') =>
   `SELECT count(*)::bigint AS value FROM ${table} WHERE ${col} >= $1 AND ${col} < $2 ${extra}`;
 
+/** A windowed count: the headline number and the same count per day for the charts, from one definition. */
+const cnt = (table: string, col: string, extra = ''): Pick<MetricSpec, 'build' | 'series'> => ({
+  build: () => count(table, col, extra),
+  series: { table, col, ...(extra ? { extra } : {}) },
+});
+
 const BOOKING_CONFIRMED_PLUS = `('confirmed','checked_in','checked_out','completed','disputed')`;
 
 export const METRICS: MetricSpec[] = [
@@ -54,37 +62,37 @@ export const METRICS: MetricSpec[] = [
     key: 'discovered_candidates', section: 'acquisition', label: 'Discovered candidates', unit: 'count',
     definition: { numerator: 'listings rows with discovered_at in the window (claimed ones included: provenance is kept)', denominator: null, window: 'discovered_at in [from, to)', source: 'listings.discovered_at' },
     requires: ['listings'],
-    build: () => count('listings', 'discovered_at'),
+    ...cnt('listings', 'discovered_at'),
   },
   {
     key: 'eligible_for_outreach', section: 'acquisition', label: 'Eligible for outreach', unit: 'count',
     definition: { numerator: 'host_leads created in the window that are not self-registered, not DO_NOT_CONTACT and have a phone or email', denominator: null, window: 'host_leads.created_at in [from, to)', source: 'host_leads' },
     requires: ['host_leads'],
-    build: () => count('host_leads', 'created_at', `AND source <> 'host_self_registered' AND contact_state <> 'DO_NOT_CONTACT' AND (phone IS NOT NULL OR email IS NOT NULL)`),
+    ...cnt('host_leads', 'created_at', `AND source <> 'host_self_registered' AND contact_state <> 'DO_NOT_CONTACT' AND (phone IS NOT NULL OR email IS NOT NULL)`),
   },
   {
     key: 'contacted', section: 'acquisition', label: 'Contacted', unit: 'count',
     definition: { numerator: 'host_leads whose first contact happened in the window', denominator: null, window: 'first_contacted_at in [from, to)', source: 'host_leads.first_contacted_at' },
     requires: ['host_leads'],
-    build: () => count('host_leads', 'first_contacted_at'),
+    ...cnt('host_leads', 'first_contacted_at'),
   },
   {
     key: 'interested', section: 'acquisition', label: 'Interested', unit: 'count',
     definition: { numerator: 'host_leads that became INTERESTED in the window', denominator: null, window: 'interested_at in [from, to)', source: 'host_leads.interested_at' },
     requires: ['host_leads'],
-    build: () => count('host_leads', 'interested_at'),
+    ...cnt('host_leads', 'interested_at'),
   },
   {
     key: 'claims_submitted', section: 'acquisition', label: 'Claims submitted', unit: 'count',
     definition: { numerator: 'property_claims submitted in the window', denominator: null, window: 'submitted_at in [from, to)', source: 'property_claims.submitted_at' },
     requires: ['property_claims'],
-    build: () => count('property_claims', 'submitted_at'),
+    ...cnt('property_claims', 'submitted_at'),
   },
   {
     key: 'claims_approved', section: 'acquisition', label: 'Claims approved', unit: 'count',
     definition: { numerator: 'property_claims decided APPROVED in the window', denominator: null, window: 'decided_at in [from, to)', source: 'property_claims.state/decided_at' },
     requires: ['property_claims'],
-    build: () => count('property_claims', 'decided_at', `AND state = 'APPROVED'`),
+    ...cnt('property_claims', 'decided_at', `AND state = 'APPROVED'`),
   },
   {
     key: 'verified_properties', section: 'acquisition', label: 'Verified properties', unit: 'count',
@@ -111,49 +119,49 @@ export const METRICS: MetricSpec[] = [
     key: 'listing_views', section: 'funnel', label: 'Listing views', unit: 'count',
     definition: { numerator: 'rows in listing_views created in the window', denominator: null, window: 'created_at in [from, to)', source: 'listing_views (no such event source exists yet: null until it does)' },
     requires: ['listing_views'],
-    build: () => count('listing_views', 'created_at'),
+    ...cnt('listing_views', 'created_at'),
   },
   {
     key: 'inquiries', section: 'funnel', label: 'Inquiries', unit: 'count',
     definition: { numerator: 'inquiries created in the window', denominator: null, window: W, source: 'inquiries' },
     requires: ['inquiries'],
-    build: () => count('inquiries', 'created_at'),
+    ...cnt('inquiries', 'created_at'),
   },
   {
     key: 'host_responses', section: 'funnel', label: 'Host responses', unit: 'count',
     definition: { numerator: 'inquiries whose first_response_at is in the window', denominator: null, window: 'first_response_at in [from, to)', source: 'inquiries.first_response_at' },
     requires: ['inquiries'],
-    build: () => count('inquiries', 'first_response_at'),
+    ...cnt('inquiries', 'first_response_at'),
   },
   {
     key: 'offers_sent', section: 'funnel', label: 'Offers sent', unit: 'count',
     definition: { numerator: 'booking_offers created in the window', denominator: null, window: W, source: 'booking_offers' },
     requires: ['booking_offers'],
-    build: () => count('booking_offers', 'created_at'),
+    ...cnt('booking_offers', 'created_at'),
   },
   {
     key: 'offers_accepted', section: 'funnel', label: 'Offers accepted', unit: 'count',
     definition: { numerator: 'booking_offers accepted in the window', denominator: null, window: 'accepted_at in [from, to)', source: 'booking_offers.accepted_at' },
     requires: ['booking_offers'],
-    build: () => count('booking_offers', 'accepted_at'),
+    ...cnt('booking_offers', 'accepted_at'),
   },
   {
     key: 'bookings_requested', section: 'funnel', label: 'Bookings created', unit: 'count',
     definition: { numerator: 'bookings created in the window', denominator: null, window: W, source: 'bookings' },
     requires: ['bookings'],
-    build: () => count('bookings', 'created_at'),
+    ...cnt('bookings', 'created_at'),
   },
   {
     key: 'bookings_confirmed', section: 'funnel', label: 'Bookings confirmed', unit: 'count',
     definition: { numerator: `bookings created in the window now in status ${BOOKING_CONFIRMED_PLUS}`, denominator: null, window: W, source: 'bookings.status' },
     requires: ['bookings'],
-    build: () => count('bookings', 'created_at', `AND status IN ${BOOKING_CONFIRMED_PLUS}`),
+    ...cnt('bookings', 'created_at', `AND status IN ${BOOKING_CONFIRMED_PLUS}`),
   },
   {
     key: 'bookings_completed', section: 'funnel', label: 'Bookings completed', unit: 'count',
     definition: { numerator: `bookings created in the window now in status completed`, denominator: null, window: W, source: 'bookings.status' },
     requires: ['bookings'],
-    build: () => count('bookings', 'created_at', `AND status = 'completed'`),
+    ...cnt('bookings', 'created_at', `AND status = 'completed'`),
   },
 
   // ---------------- finance ----------------

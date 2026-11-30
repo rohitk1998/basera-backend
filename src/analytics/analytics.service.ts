@@ -34,7 +34,10 @@ export class AnalyticsService {
     const missing = spec.requires.filter((t) => !present.has(t));
     if (missing.length) return unavailable(spec, 'missing_tables', missing);
     try {
-      const rows = await this.ds.query(spec.build(), [w.from.toISOString(), w.to.toISOString()]);
+      // Point-in-time metrics reference no $1/$2; Postgres rejects extra bind parameters, so only pass what the SQL uses.
+      const sql = spec.build();
+      const params = /\$\d/.test(sql) ? [w.from.toISOString(), w.to.toISOString()] : [];
+      const rows = await this.ds.query(sql, params);
       return toResult(spec, rows[0]);
     } catch (e: any) {
       this.logger.warn(`metric ${spec.key} failed: ${e?.message ?? e}`);
@@ -60,6 +63,43 @@ export class AnalyticsService {
       generatedAt: new Date().toISOString(),
       metrics: Object.fromEntries(metrics.map((m) => [m.key, m])),
     };
+    if (this.redis) await this.redis.set(key, JSON.stringify(body), ANALYTICS_CACHE_TTL_S);
+    return { ...body, cached: false };
+  }
+
+  /** Per-day counts (UTC days) for every windowed count metric, zero-filled so charts have no gaps. */
+  async series(from?: string, to?: string, refresh = false) {
+    const w = this.window(from, to);
+    const key = `analytics:series:${w.from.toISOString()}:${w.to.toISOString()}`;
+    if (!refresh && this.redis) {
+      const hit = await this.redis.get(key);
+      if (hit) {
+        try { return { ...JSON.parse(hit), cached: true }; } catch { /* recompute */ }
+      }
+    }
+    const days: string[] = [];
+    for (let t = Date.UTC(w.from.getUTCFullYear(), w.from.getUTCMonth(), w.from.getUTCDate()); t < w.to.getTime(); t += 86_400_000) {
+      days.push(new Date(t).toISOString().slice(0, 10));
+    }
+    const specs = METRICS.filter((m) => m.series);
+    const present = await this.existing([...new Set(specs.flatMap((s) => s.requires))]);
+    const out: Record<string, number[]> = {};
+    await Promise.all(specs.map(async (spec) => {
+      if (spec.requires.some((t) => !present.has(t))) return;
+      const { table, col, extra } = spec.series!;
+      try {
+        const rows: { day: string; n: string }[] = await this.ds.query(
+          `SELECT to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, count(*)::bigint AS n
+             FROM ${table} WHERE ${col} >= $1 AND ${col} < $2 ${extra ?? ''} GROUP BY 1`,
+          [w.from.toISOString(), w.to.toISOString()],
+        );
+        const byDay = new Map(rows.map((r) => [r.day, Number(r.n)]));
+        out[spec.key] = days.map((d) => byDay.get(d) ?? 0);
+      } catch (e: any) {
+        this.logger.warn(`series ${spec.key} failed: ${e?.message ?? e}`);
+      }
+    }));
+    const body = { window: { from: w.from.toISOString(), to: w.to.toISOString() }, days, series: out, generatedAt: new Date().toISOString() };
     if (this.redis) await this.redis.set(key, JSON.stringify(body), ANALYTICS_CACHE_TTL_S);
     return { ...body, cached: false };
   }
