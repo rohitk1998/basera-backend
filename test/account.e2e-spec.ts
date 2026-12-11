@@ -3,7 +3,7 @@ import * as bcrypt from 'bcrypt';
 import cookieParser from 'cookie-parser';
 import * as jwt from 'jsonwebtoken';
 import request from 'supertest';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, InternalServerErrorException, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
@@ -15,7 +15,7 @@ import { AuthService } from '../src/auth/auth.service';
 import { AuthGuard, SESSION_COOKIE } from '../src/auth/auth.guard';
 import { AdminGuard } from '../src/auth/admin.guard';
 import { FirebaseAdminProvider } from '../src/auth/firebase-admin.provider';
-import { SupabaseProvider } from '../src/auth/supabase.provider';
+import { StorageService } from '../src/storage/storage.service';
 import { UserController } from '../src/user/user.controller';
 import { UserService } from '../src/user/user.service';
 import { NotificationsService } from '../src/notifications/notifications.service';
@@ -174,18 +174,12 @@ describe('Account, user and attractions (HTTP, real controllers + services + gua
     importer = { running: false, started: [] };
     youtubeKey = 'yt-key';
 
-    const supabase = {
-      client: {
-        storage: {
-          from: () => ({
-            upload: async (path: string, _buf: Buffer, opts: any) => {
-              storage.uploads.push({ path, type: opts.contentType });
-              return { error: storage.fail ? new Error('boom') : null };
-            },
-            getPublicUrl: (path: string) => ({ data: { publicUrl: `https://cdn.test/avatars/${path}` } }),
-          }),
-        },
+    const objectStorage = {
+      upload: async (_bucket: string, path: string, _buf: Buffer, contentType: string) => {
+        storage.uploads.push({ path, type: contentType });
+        if (storage.fail) throw new InternalServerErrorException('Upload failed. Please try again.');
       },
+      publicUrl: (_bucket: string, path: string) => `https://cdn.test/avatars/${path}`,
     };
     const redis = {
       get: async (k: string) => redisStore.get(k) ?? null,
@@ -219,7 +213,7 @@ describe('Account, user and attractions (HTTP, real controllers + services + gua
         { provide: APP_INTERCEPTOR, useClass: ResponseMessageInterceptor },
         { provide: APP_FILTER, useClass: ApiExceptionFilter },
         { provide: FirebaseAdminProvider, useValue: { auth: firebase } },
-        { provide: SupabaseProvider, useValue: supabase },
+        { provide: StorageService, useValue: objectStorage },
         {
           provide: NotificationsService,
           useValue: {

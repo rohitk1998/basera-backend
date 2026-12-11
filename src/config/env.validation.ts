@@ -23,8 +23,6 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().default(4000),
   CORS_ORIGIN: z.string().default('http://localhost:3000'),
 
-  NEXT_PUBLIC_SUPABASE_URL: z.string().url(),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
   SUPABASE_JWT_SECRET: z.string().min(1),
 
   SUPABASE_DB_HOST: z.string().min(1),
@@ -39,7 +37,7 @@ const envSchema = z.object({
 
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().optional(),
-  APP_URL: z.string().default('https://www.rhenbasera.online'),
+  APP_URL: z.string().url().default('https://www.rhenbasera.online'),
 
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.string().optional(),
@@ -74,6 +72,10 @@ const envSchema = z.object({
   GOOGLE_MAPS_SERVER_KEY: z.string().optional(),
   GOOGLE_PLACES_API_KEY: z.string().optional(),
   GOOGLE_PLACES_DRY_RUN: envBoolean,
+  R2_ENDPOINT: z.string().trim().url().optional().or(z.literal('')),
+  R2_BUCKET: z.string().trim().optional(),
+  R2_ACCESS_KEY_ID: z.string().trim().optional(),
+  R2_SECRET_ACCESS_KEY: z.string().trim().optional(),
   GOOGLE_GEOCODE_BASE_URL: z.string().url().optional().or(z.literal('')),
   YOUTUBE_API_KEY: z.string().optional(),
   REDIS_URL: z.string().default('redis://localhost:6379'),

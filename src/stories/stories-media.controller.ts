@@ -2,7 +2,6 @@ import {
   BadRequestException,
   Controller,
   HttpCode,
-  InternalServerErrorException,
   PayloadTooLargeException,
   Post,
   UploadedFile,
@@ -14,7 +13,7 @@ import { Throttle } from '@nestjs/throttler';
 import { randomUUID } from 'crypto';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { SupabaseProvider } from '../auth/supabase.provider';
+import { StorageService } from '../storage/storage.service';
 import type { AuthUser } from '../auth/types';
 import {
   STORY_MEDIA_BUCKET,
@@ -27,7 +26,7 @@ type UploadedImage = { buffer?: Buffer; size: number };
 
 @Controller('api/stories')
 export class StoriesMediaController {
-  constructor(private readonly supabase: SupabaseProvider) {}
+  constructor(private readonly storage: StorageService) {}
 
   @UseGuards(AuthGuard)
   @Throttle({ default: { ttl: 60_000, limit: 20 } })
@@ -50,13 +49,7 @@ export class StoriesMediaController {
     }
 
     const path = `${user.userId}/${randomUUID()}.${kind.ext}`;
-    const bucket = this.supabase.client.storage.from(STORY_MEDIA_BUCKET);
-    const { error } = await bucket.upload(path, file.buffer, {
-      contentType: kind.contentType,
-    });
-    if (error) {
-      throw new InternalServerErrorException('Upload failed. Please try again.');
-    }
-    return { url: bucket.getPublicUrl(path).data.publicUrl };
+    await this.storage.upload(STORY_MEDIA_BUCKET, path, file.buffer, kind.contentType);
+    return { url: this.storage.publicUrl(STORY_MEDIA_BUCKET, path) };
   }
 }

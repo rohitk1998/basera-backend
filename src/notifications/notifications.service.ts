@@ -99,7 +99,7 @@ export class NotificationsService {
     private readonly config: ConfigService,
   ) {
     this.appUrl = this.config.get<string>('APP_URL') ?? 'https://www.rhenbasera.online';
-    this.logoIconUrl = `${this.config.get<string>('NEXT_PUBLIC_SUPABASE_URL')}/storage/v1/object/public/brand-assets/email-icon.png`;
+    this.logoIconUrl = new URL('/brand/mark.png', this.appUrl).href;
   }
 
   async listForUser(

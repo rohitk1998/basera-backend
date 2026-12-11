@@ -5,7 +5,6 @@ import { AuthService } from './auth.service';
 import { AuthGuard } from './auth.guard';
 import { AdminGuard } from './admin.guard';
 import { FirebaseAdminProvider } from './firebase-admin.provider';
-import { SupabaseProvider } from './supabase.provider';
 import { UserEntity, EmailOtpEntity } from '../entities';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { UserModule } from '../user/user.module';
@@ -17,7 +16,7 @@ import { UserModule } from '../user/user.module';
     forwardRef(() => UserModule),
   ],
   controllers: [AuthController],
-  providers: [AuthService, AuthGuard, AdminGuard, FirebaseAdminProvider, SupabaseProvider],
-  exports: [AuthService, AuthGuard, AdminGuard, FirebaseAdminProvider, SupabaseProvider, TypeOrmModule],
+  providers: [AuthService, AuthGuard, AdminGuard, FirebaseAdminProvider],
+  exports: [AuthService, AuthGuard, AdminGuard, FirebaseAdminProvider, TypeOrmModule],
 })
 export class AuthModule {}

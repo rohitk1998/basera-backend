@@ -114,7 +114,7 @@ import { CashfreeService } from '../payments/cashfree.service';
 import { PaymentsService } from '../payments/payments.service';
 import { CommissionService } from '../finance/commission.service';
 import { platformFeeAmount } from '../finance/platform-fee.util';
-import { SupabaseProvider } from '../auth/supabase.provider';
+import { StorageService } from '../storage/storage.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { DisputeBookingDto } from './dto/dispute-booking.dto';
 import {
@@ -215,7 +215,7 @@ export class BookingsService {
     private readonly disputeEventsRepo: Repository<DisputeEventEntity>,
     private readonly notifications: NotificationsService,
     private readonly payments: PaymentsService,
-    private readonly supabase: SupabaseProvider,
+    private readonly storage: StorageService,
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly config: ConfigService,
@@ -1901,21 +1901,8 @@ export class BookingsService {
       }
 
       const storagePath = `${bookingId}/${randomUUID()}.${ext}`;
-      const { error: uploadError } = await this.supabase.client.storage
-        .from('dispute-evidence')
-        .upload(storagePath, file.buffer, { contentType: file.mimetype });
-      if (uploadError) {
-        throw new InternalServerErrorException(
-          'Upload failed. Please try again.',
-        );
-      }
-
-      const {
-        data: { publicUrl },
-      } = this.supabase.client.storage
-        .from('dispute-evidence')
-        .getPublicUrl(storagePath);
-      urls.push(publicUrl);
+      await this.storage.upload('dispute-evidence', storagePath, file.buffer, file.mimetype);
+      urls.push(this.storage.publicUrl('dispute-evidence', storagePath));
     }
 
     await this.disputeCasesRepo.update(

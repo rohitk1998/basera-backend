@@ -9,7 +9,6 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { ApiExceptionFilter } from '../src/common/filters/api-exception.filter';
 import { ResponseMessageInterceptor } from '../src/common/interceptors/response-message.interceptor';
 import { AuthGuard, SESSION_COOKIE } from '../src/auth/auth.guard';
-import { SupabaseProvider } from '../src/auth/supabase.provider';
 import { ConversationsController } from '../src/conversations/conversations.controller';
 import { ConversationsService } from '../src/conversations/conversations.service';
 import { ReviewsController } from '../src/reviews/reviews.controller';
@@ -116,8 +115,6 @@ describe('Social endpoints: conversations, reviews, notifications, storage (HTTP
   let app: INestApplication;
   let http: () => ReturnType<typeof request>;
   const notify = jest.fn();
-  let uploadCalls: { bucket: string; path: string }[];
-  let storageError: { message: string } | null;
 
   let conversations: ReturnType<typeof makeRepo>;
   let messages: ReturnType<typeof makeRepo>;
@@ -131,8 +128,6 @@ describe('Social endpoints: conversations, reviews, notifications, storage (HTTP
 
   beforeEach(async () => {
     notify.mockReset();
-    uploadCalls = [];
-    storageError = null;
     conversations = makeRepo();
     messages = makeRepo();
     calls = makeRepo();
@@ -160,22 +155,7 @@ describe('Social endpoints: conversations, reviews, notifications, storage (HTTP
         AuthGuard,
         { provide: APP_INTERCEPTOR, useClass: ResponseMessageInterceptor },
         { provide: APP_FILTER, useClass: ApiExceptionFilter },
-        { provide: ConfigService, useValue: { get: (k: string) => ({ SUPABASE_JWT_SECRET: SECRET })[k] } },
-        {
-          provide: SupabaseProvider,
-          useValue: {
-            client: {
-              storage: {
-                from: (bucket: string) => ({
-                  createSignedUploadUrl: async (path: string) => {
-                    uploadCalls.push({ bucket, path });
-                    return storageError ? { data: null, error: storageError } : { data: { signedUrl: `https://signed.test/${bucket}/${path}?t=1`, path }, error: null };
-                  },
-                }),
-              },
-            },
-          },
-        },
+        { provide: ConfigService, useValue: { get: (k: string) => ({ SUPABASE_JWT_SECRET: SECRET, R2_ENDPOINT: 'https://objects.test', R2_BUCKET: 'test', R2_ACCESS_KEY_ID: 'test-id', R2_SECRET_ACCESS_KEY: 'test-secret' })[k] } },
         { provide: getRepositoryToken(ConversationEntity), useValue: conversations },
         { provide: getRepositoryToken(MessageEntity), useValue: messages },
         { provide: getRepositoryToken(CallEntity), useValue: calls },
@@ -777,23 +757,17 @@ describe('Social endpoints: conversations, reviews, notifications, storage (HTTP
     it('returns a signed URL scoped under the caller\'s user id in the default bucket', async () => {
       const res = await up({ fileName: 'id.png', fileType: 'image/png' }).expect(201);
       expect(res.body).toMatchObject({ success: true, message: 'Upload link created.', path: `${GUEST}/id.png` });
-      expect(res.body.url).toBe(`https://signed.test/kyc-documents/${GUEST}/id.png?t=1`);
-      expect(uploadCalls).toEqual([{ bucket: 'kyc-documents', path: `${GUEST}/id.png` }]);
+      expect(new URL(res.body.url).pathname).toBe(`/test/kyc-documents/${GUEST}/id.png`);
+      expect(res.body.headers).toEqual({ 'If-None-Match': '*' });
     });
 
-    it('honours an explicit bucket', async () => {
-      await up({ fileName: 'a.jpg', bucket: 'listing-photos' }).expect(201);
-      expect(uploadCalls[0].bucket).toBe('listing-photos');
+    it('rejects a public upload namespace', async () => {
+      await up({ fileName: 'a.jpg', bucket: 'listing-photos' }).expect(400);
     });
 
     it('the path always starts with the token\'s user, never one supplied in the body', async () => {
-      await up({ fileName: 'a.jpg', userId: STRANGER }).expect(201);
-      expect(uploadCalls[0].path).toBe(`${GUEST}/a.jpg`);
-    });
-
-    it('500 with the storage error message when Supabase refuses', async () => {
-      storageError = { message: 'Bucket not found' };
-      expectError(await up({ fileName: 'a.jpg', bucket: 'nope' }), 500, /Bucket not found/);
+      const res = await up({ fileName: 'a.jpg', userId: STRANGER }).expect(201);
+      expect(res.body.path).toBe(`${GUEST}/a.jpg`);
     });
 
     it.each([
@@ -804,15 +778,14 @@ describe('Social endpoints: conversations, reviews, notifications, storage (HTTP
       ['non-string fileType', { fileName: 'a', fileType: 5 }, /fileType must be a string/],
     ])('400 for %s (DTO validation)', async (_l, body, msg) => {
       expectError(await up(body), 400, msg);
-      expect(uploadCalls).toHaveLength(0);
     });
 
-    it.failing('BUG: rejects path-traversal in fileName instead of minting a URL outside the caller\'s folder', async () => {
+    it('rejects path-traversal in fileName instead of minting a URL outside the caller\'s folder', async () => {
       const res = await up({ fileName: `../${STRANGER}/passport.png` });
       expect(res.status).toBe(400);
     });
 
-    it.failing('BUG: rejects a bucket outside an allow-list (e.g. the private verification-documents bucket)', async () => {
+    it('rejects a bucket outside an allow-list (e.g. the private verification-documents bucket)', async () => {
       const res = await up({ fileName: 'a.png', bucket: 'verification-documents' });
       expect(res.status).toBeGreaterThanOrEqual(400);
       expect(res.status).toBeLessThan(500);

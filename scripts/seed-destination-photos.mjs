@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Downloads one Unsplash photo per Himachal Pradesh destination (the same
 // list as web/components/DistrictFilter.tsx's PLACES) and uploads it to the
-// public "RhenBasera_assets" Supabase Storage bucket, so the homepage's circular
+// private R2 bucket under "RhenBasera_assets", so the homepage's circular
 // place-filter thumbnails can point at a permanent URL instead of Unsplash's
 // own (rate-limited, non-cached) source or picsum placeholders.
 //
@@ -18,9 +18,9 @@
 //   node scripts/seed-destination-photos.mjs
 //   node scripts/seed-destination-photos.mjs --force
 //
-// Requires UNSPLASH_ACCESS_KEY and the Supabase service-role env vars this
-// app already runs with (NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY).
-import { createClient } from '@supabase/supabase-js';
+// Requires UNSPLASH_ACCESS_KEY and the R2 environment variables and a built backend (npm run build).
+import { ConfigService } from '@nestjs/config';
+import { StorageService } from '../dist/storage/storage.service.js';
 import * as dotenv from 'dotenv';
 
 dotenv.config();
@@ -56,35 +56,8 @@ if (!UNSPLASH_ACCESS_KEY) {
   process.exit(1);
 }
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SUPABASE_URL || !SERVICE_ROLE_KEY) {
-  console.error('NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are not set in .env — aborting.');
-  process.exit(1);
-}
-
-const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
-
+const storage = new StorageService(new ConfigService());
 const slugify = (place) => place.toLowerCase().trim().replace(/\s+/g, '-');
-
-async function ensureBucketExists() {
-  const { data: buckets, error } = await supabase.storage.listBuckets();
-  if (error) throw new Error(`Failed to list buckets: ${error.message}`);
-
-  if (buckets.some((b) => b.name === BUCKET)) return;
-
-  const { error: createError } = await supabase.storage.createBucket(BUCKET, { public: true });
-  if (createError) throw new Error(`Failed to create bucket "${BUCKET}": ${createError.message}`);
-  console.log(`Created public bucket "${BUCKET}".`);
-}
-
-async function objectExists(path) {
-  const dir = path.split('/').slice(0, -1).join('/');
-  const filename = path.split('/').pop();
-  const { data, error } = await supabase.storage.from(BUCKET).list(dir, { search: filename });
-  if (error) return false;
-  return data.some((f) => f.name === filename);
-}
 
 async function searchUnsplashPhotoOnce(query, { squarish } = {}) {
   const url = new URL('https://api.unsplash.com/search/photos');
@@ -141,8 +114,6 @@ async function downloadImage(url) {
 }
 
 async function run() {
-  await ensureBucketExists();
-
   let uploaded = 0;
   let skipped = 0;
   let failed = 0;
@@ -151,7 +122,7 @@ async function run() {
     const slug = slugify(place);
     const path = `${DEST_PREFIX}/${slug}.jpg`;
 
-    if (!FORCE && (await objectExists(path))) {
+    if (!FORCE && (await storage.exists(BUCKET, path))) {
       console.log(`Skipping ${place} — ${path} already exists.`);
       skipped++;
       continue;
@@ -164,11 +135,7 @@ async function run() {
       const imageUrl = `${photo.urls.raw}&w=640&h=640&fit=crop&q=85`;
       const buffer = await downloadImage(imageUrl);
 
-      const { error: uploadError } = await supabase.storage
-        .from(BUCKET)
-        .upload(path, buffer, { contentType: 'image/jpeg', upsert: FORCE });
-
-      if (uploadError) throw new Error(uploadError.message);
+      await storage.upload(BUCKET, path, buffer, 'image/jpeg', { overwrite: FORCE });
 
       await triggerUnsplashDownload(photo.links.download_location);
 
@@ -182,8 +149,7 @@ async function run() {
 
   console.log(`\nDone. Uploaded ${uploaded}, skipped ${skipped}, failed ${failed}.`);
 
-  const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(`${DEST_PREFIX}/${slugify(PLACES[0])}.jpg`);
-  console.log(`Example public URL shape: ${pub.publicUrl}`);
+  console.log(`Example public URL: ${storage.publicUrl(BUCKET, `${DEST_PREFIX}/${slugify(PLACES[0])}.jpg`)}`);
 }
 
 await run();

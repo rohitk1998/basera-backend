@@ -12,7 +12,6 @@ import { AdminController } from '../src/admin/admin.controller';
 import { AdminService } from '../src/admin/admin.service';
 import { AdminGuard } from '../src/auth/admin.guard';
 import { AuthGuard, SESSION_COOKIE } from '../src/auth/auth.guard';
-import { SupabaseProvider } from '../src/auth/supabase.provider';
 import { BookingsService } from '../src/bookings/bookings.service';
 import { ApiExceptionFilter } from '../src/common/filters/api-exception.filter';
 import { ResponseMessageInterceptor } from '../src/common/interceptors/response-message.interceptor';
@@ -669,7 +668,7 @@ describe('Host listings API (/api/host/listings)', () => {
         { provide: getRepositoryToken(ListingEntity), useValue: listingsRepo },
         { provide: getRepositoryToken(UserEntity), useValue: makeRepo(profiles) },
         { provide: getDataSourceToken(), useValue: { transaction: async (cb: any) => cb({ getRepository: () => listingsRepo }) } },
-        { provide: SupabaseProvider, useValue: { client: {} } },
+        { provide: StorageService, useValue: { client: {} } },
         {
           provide: RedisService,
           useValue: {

@@ -39,7 +39,7 @@ export class CreateStoryDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(MAX_STORY_MEDIA)
-  @IsUrl({ protocols: ['https'], require_protocol: true }, { each: true })
+  @IsUrl({ protocols: ['https', 'http'], require_protocol: true, require_tld: false }, { each: true })
   mediaUrls?: string[];
 
   // No default: the author must state a choice, an omitted value is rejected.

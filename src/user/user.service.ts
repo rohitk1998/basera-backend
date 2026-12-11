@@ -11,7 +11,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { UserEntity } from '../entities';
-import { SupabaseProvider } from '../auth/supabase.provider';
+import { StorageService } from '../storage/storage.service';
 import { ProfilePayloadDto } from './dto/profile-payload.dto';
 
 const PROFILE_EDIT_LOCK_DAYS = 14;
@@ -43,7 +43,7 @@ export class UserService {
   constructor(
     @InjectRepository(UserEntity)
     private readonly profiles: Repository<UserEntity>,
-    private readonly supabase: SupabaseProvider,
+    private readonly storage: StorageService,
   ) {}
 
   async markWelcomeSeen(userId: string) {
@@ -189,22 +189,8 @@ export class UserService {
     const ext = EXT_MAP[file.mimetype];
     const storagePath = `${userId}_avatar.${ext}`;
 
-    const { error: uploadError } = await this.supabase.client.storage
-      .from('avatars')
-      .upload(storagePath, file.buffer, {
-        contentType: file.mimetype,
-        upsert: true,
-      });
-
-    if (uploadError) {
-      throw new InternalServerErrorException('Upload failed. Please try again.');
-    }
-
-    const {
-      data: { publicUrl },
-    } = this.supabase.client.storage.from('avatars').getPublicUrl(storagePath);
-
-    return publicUrl;
+    await this.storage.upload('avatars', storagePath, file.buffer, file.mimetype, { overwrite: true });
+    return this.storage.publicUrl('avatars', storagePath);
   }
 
   async uploadAvatar(userId: string, file: { buffer: Buffer; mimetype: string; size: number }) {

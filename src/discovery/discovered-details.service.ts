@@ -202,7 +202,7 @@ export class DiscoveredDetailsService implements OnApplicationBootstrap, OnModul
         const out: any = { ...c, title: d.name, titleIsFallback: false };
         // URLs are free: Google is only billed when a photo is actually requested (the card carousel loads slides on hover/arrow).
         if (d.photoNames.length > 0) {
-          out.photos = d.photoNames.slice(0, CARD_PHOTOS).map((_, i) => ({ url: `/api/discovered/${src.id}/photo?i=${i}`, room: 'exterior' }));
+          out.photos = d.photoNames.slice(0, CARD_PHOTOS).map((_, i) => ({ url: `/api/discovered/${src.id}/photo?i=${i}&source=google`, room: 'exterior' }));
         }
         // Live Google rating, held in memory only (never stored).
         if (typeof d.rating === 'number' && d.rating > 0) {

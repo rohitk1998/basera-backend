@@ -1,20 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { SupabaseProvider } from '../auth/supabase.provider';
+import { StorageService } from '../storage/storage.service';
 import type { PlaceDetails } from './google-places.client';
 
-export const DISCOVERY_MEDIA_BUCKET = 'discovery-media';
-
 /**
- * Our own permanent copy of photos and reviews for discovered listings: rows in `discovery_photos` /
- * `discovery_review`, bytes in the private `discovery-media` bucket (only this service reads it, with the service role).
- * Every method returns null / [] when nothing is stored, so callers fall back to the live Google path.
+ * Discovery photo and review records hold object keys. Read from a configured
+ * private R2 bucket using the existing discovery import keys.
  */
 @Injectable()
 export class DiscoveryMediaService {
   private readonly logger = new Logger(DiscoveryMediaService.name);
-
-  constructor(private readonly ds: DataSource, private readonly supabase: SupabaseProvider) {}
+  constructor(private readonly ds: DataSource, private readonly storage: StorageService) {}
 
   /** Number of stored photos (positions are 0..n-1). */
   async photoCount(listingId: string): Promise<number> {
@@ -66,11 +62,14 @@ export class DiscoveryMediaService {
 
   private async download(path: string, contentType: string | null): Promise<{ contentType: string; body: Buffer } | null> {
     try {
-      const { data, error } = await this.supabase.client.storage.from(DISCOVERY_MEDIA_BUCKET).download(path);
-      if (error || !data) return null;
-      return { contentType: contentType || data.type || 'image/jpeg', body: Buffer.from(await data.arrayBuffer()) };
-    } catch (e: any) {
-      this.logger.warn(`storage download failed (${path}): ${e?.message ?? e}`);
+      const object = await this.storage.getObject(path);
+      if (!object?.Body) return null;
+      return {
+        contentType: object.ContentType || contentType || 'image/jpeg',
+        body: Buffer.from(await object.Body.transformToByteArray()),
+      };
+    } catch {
+      this.logger.warn('R2 discovery media read failed');
       return null;
     }
   }

@@ -178,8 +178,8 @@ describe('hydrateListings', () => {
     expect(l.title).toBe('Pine Cottage');
     expect(l.titleIsFallback).toBe(false);
     expect(l.photos.map((p: { url: string }) => p.url)).toEqual([
-      '/api/discovered/id-1/photo?i=0',
-      '/api/discovered/id-1/photo?i=1',
+      '/api/discovered/id-1/photo?i=0&source=google',
+      '/api/discovered/id-1/photo?i=1&source=google',
     ]);
     // The live Google rating is shown on the card (attributed, in memory only); no other Google text is copied.
     expect(l.rating).toBe(4.8);

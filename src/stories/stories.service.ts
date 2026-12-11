@@ -38,7 +38,7 @@ const MAX_LIMIT = 50;
 const UUID_PATTERN =
   '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const STORY_MEDIA_PATH = new RegExp(
-  `^/storage/v1/object/public/story-media/(${UUID_PATTERN})/${UUID_PATTERN}\\.(?:jpg|png|webp)$`,
+  `^/api/storage/media/story-media/(${UUID_PATTERN})/${UUID_PATTERN}\\.(?:jpg|png|webp)$`,
   'i',
 );
 const FALLBACK_FIRST_NAME = 'Guest';
@@ -227,15 +227,14 @@ export class StoriesService {
   }
 
   /**
-   * Media must be an object this backend uploaded: https, this project's Supabase host, the public
-   * story-media bucket, path <userId>/<uuid>.(jpg|png|webp), no query or fragment.
+   * Media must use our public media endpoint and match the uploader's ID.
    */
   private validateMediaUrls(urls: string[], authorId: string): string[] {
     if (urls.length > MAX_STORY_MEDIA)
       throw new BadRequestException(
         `At most ${MAX_STORY_MEDIA} photos or videos`,
       );
-    const storageHost = this.storageHost();
+    const origin = new URL(this.config.get<string>('APP_URL') ?? 'https://www.rhenbasera.online').origin;
     return urls.map((raw) => {
       let url: URL;
       try {
@@ -244,9 +243,7 @@ export class StoriesService {
         throw new BadRequestException('Invalid media URL');
       }
       const ok =
-        !!storageHost &&
-        url.protocol === 'https:' &&
-        url.host === storageHost &&
+        url.origin === origin &&
         !url.search &&
         !url.hash &&
         !url.username &&
@@ -263,15 +260,6 @@ export class StoriesService {
   private isOwnStoryMedia(pathname: string, authorId: string): boolean {
     const match = STORY_MEDIA_PATH.exec(pathname);
     return !!match && match[1].toLowerCase() === authorId.toLowerCase();
-  }
-
-  private storageHost(): string | null {
-    const base = this.config.get<string>('NEXT_PUBLIC_SUPABASE_URL');
-    try {
-      return base ? new URL(base).host : null;
-    } catch {
-      return null;
-    }
   }
 
   private encodeCursor(story: StoryEntity): string {

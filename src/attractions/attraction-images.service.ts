@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { SupabaseProvider } from '../auth/supabase.provider';
+import { StorageService } from '../storage/storage.service';
 import {
   commonsFileTitle,
   downloadImage,
@@ -18,9 +18,8 @@ const EXT: Record<string, string> = {
 @Injectable()
 export class AttractionImagesService {
   private readonly logger = new Logger(AttractionImagesService.name);
-  private bucketChecked = false;
 
-  constructor(private readonly supabase: SupabaseProvider) {}
+  constructor(private readonly storage: StorageService) {}
 
   async copyFromCommons(
     fileOrUrl: string,
@@ -49,24 +48,8 @@ export class AttractionImagesService {
     buffer: Buffer,
     contentType: string,
   ): Promise<string | null> {
-    const storage = this.supabase.client.storage;
-    if (!this.bucketChecked) {
-      const { data } = await storage.listBuckets();
-      if (data && !data.some((b) => b.name === BUCKET)) {
-        await storage.createBucket(BUCKET, { public: true });
-      }
-      this.bucketChecked = true;
-    }
     const path = `${PREFIX}/${slug}-${randomUUID().slice(0, 8)}.${EXT[contentType] ?? 'jpg'}`;
-    const { error } = await storage.from(BUCKET).upload(path, buffer, {
-      contentType,
-      cacheControl: '31536000',
-      upsert: false,
-    });
-    if (error) {
-      this.logger.warn(`Upload ${path} failed: ${error.message}`);
-      return null;
-    }
-    return storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    await this.storage.upload(BUCKET, path, buffer, contentType);
+    return this.storage.publicUrl(BUCKET, path);
   }
 }

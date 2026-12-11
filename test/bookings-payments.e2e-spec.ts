@@ -2,7 +2,7 @@ import request from 'supertest';
 import * as jwt from 'jsonwebtoken';
 import cookieParser from 'cookie-parser';
 import { createHmac } from 'crypto';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, InternalServerErrorException, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
@@ -11,7 +11,9 @@ import { FindOperator, QueryFailedError } from 'typeorm';
 import { ApiExceptionFilter } from '../src/common/filters/api-exception.filter';
 import { ResponseMessageInterceptor } from '../src/common/interceptors/response-message.interceptor';
 import { AuthGuard, SESSION_COOKIE } from '../src/auth/auth.guard';
-import { SupabaseProvider } from '../src/auth/supabase.provider';
+import { StorageService } from '../src/storage/storage.service';
+import { CalendarSyncService } from '../src/calendar-sync/calendar-sync.service';
+import { RefundService } from '../src/finance/refund.service';
 import { BookingsController } from '../src/bookings/bookings.controller';
 import { BookingsService } from '../src/bookings/bookings.service';
 import { PaymentWebhookController } from '../src/bookings/payment-webhook.controller';
@@ -165,10 +167,8 @@ function buildStore() {
     },
   };
 
-  const upload = jest.fn(async () => ({ error: null }));
-  const supabase = {
-    client: { storage: { from: () => ({ upload, getPublicUrl: (p: string) => ({ data: { publicUrl: `https://cdn.test/${p}` } }) }) } },
-  };
+  const upload = jest.fn(async () => undefined);
+  const storage = { upload, publicUrl: (_bucket: string, path: string) => `https://cdn.test/${path}` };
   const notify = jest.fn();
 
   const orders = new Map<string, PgOrder>();
@@ -189,7 +189,7 @@ function buildStore() {
   profiles.seed({ id: GUEST, full_name: 'Gita Guest', phone: '+919876543210', email_verified_at: null, banned_at: null });
   profiles.seed({ id: HOST, full_name: 'Hari Host' });
 
-  return { bookings, events, listings, profiles, reviews, cases, caseEvents, payments, dataSource, supabase, upload, notify, orders, cashfree };
+  return { bookings, events, listings, profiles, reviews, cases, caseEvents, payments, dataSource, storage, upload, notify, orders, cashfree };
 }
 
 type Store = ReturnType<typeof buildStore>;
@@ -246,7 +246,9 @@ describe('Bookings + Payments (HTTP, real controllers/services/AuthGuard, in-mem
         { provide: APP_FILTER, useClass: ApiExceptionFilter },
         { provide: ConfigService, useValue: { get: (k: string) => ({ SUPABASE_JWT_SECRET: SECRET, PLATFORM_COMMISSION_PERCENTAGE: 10 })[k] } },
         { provide: NotificationsService, useValue: { notify: s.notify } },
-        { provide: SupabaseProvider, useValue: s.supabase },
+        { provide: StorageService, useValue: s.storage },
+        { provide: CalendarSyncService, useValue: { assertDatesFree: async () => undefined } },
+        { provide: RefundService, useValue: {} },
         { provide: getDataSourceToken(), useValue: s.dataSource },
         { provide: getRepositoryToken(BookingEntity), useValue: s.bookings },
         { provide: getRepositoryToken(BookingEventEntity), useValue: s.events },
@@ -1176,7 +1178,7 @@ describe('Bookings + Payments (HTTP, real controllers/services/AuthGuard, in-mem
     });
     it('500 when storage fails', async () => {
       const { b } = disputed();
-      s.upload.mockResolvedValueOnce({ error: { message: 'bucket down' } } as any);
+      s.upload.mockRejectedValueOnce(new InternalServerErrorException('Upload failed. Please try again.'));
       expectError(await evidence(b.id).attach('files', png, { filename: 'a.png', contentType: 'image/png' }), 500, /Upload failed/);
     });
     it('403 for a stranger', async () => {

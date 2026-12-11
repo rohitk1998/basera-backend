@@ -102,7 +102,7 @@ function makeService(rows: Row[], access: Row = {}) {
     assertStoryAuthorOfListing: jest.fn().mockResolvedValue(undefined),
     ...access,
   };
-  const config = { get: () => 'https://proj.supabase.co' };
+  const config = { get: () => 'https://app.test' };
   const service = new StoriesService(
     storiesRepo as never,
     usersRepo as never,
@@ -240,14 +240,14 @@ describe('StoriesService.create', () => {
         mediaUrls: ['https://evil.example/a.jpg'],
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
-    const base = 'https://proj.supabase.co/storage/v1/object/public';
+    const base = 'https://app.test/api/storage/media';
     const id = '11111111-1111-4111-8111-111111111111';
     for (const bad of [
       `${base}/stories/a.jpg`,
       `${base}/story-media/a.jpg`,
       `${base}/story-media/${id}/${id}.gif`,
       `${base}/story-media/${id}/${id}.jpg?x=1`,
-      `http://proj.supabase.co/storage/v1/object/public/story-media/${id}/${id}.jpg`,
+      `http://app.test/api/storage/media/story-media/${id}/${id}.jpg`,
       `${base}/story-media/22222222-2222-4222-8222-222222222222/${id}.jpg`,
     ]) {
       await expect(

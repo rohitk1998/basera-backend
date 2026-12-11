@@ -30,6 +30,8 @@
     "test:migrate": "node --test scripts/migrate.test.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1188.0",
+    "@aws-sdk/s3-request-presigner": "^3.1189.0",
     "@nestjs/bullmq": "^11.0.5",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.4",
@@ -38,7 +40,6 @@
     "@nestjs/schedule": "^12.0.1",
     "@nestjs/throttler": "^6.7.0",
     "@nestjs/typeorm": "^11.0.3",
-    "@supabase/supabase-js": "^2.112.4",
     "bcrypt": "^6.0.0",
     "bullmq": "^5.81.5",
     "class-transformer": "^0.5.1",

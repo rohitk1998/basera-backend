@@ -55,6 +55,22 @@ describe('DiscoveredPublicController', () => {
     expect(t.details.get).not.toHaveBeenCalled();
   });
 
+  it('returns only Google reviews and their avatar URLs for an open listing', async () => {
+    const t = make();
+    const reviews = [{ author: 'Reviewer', photoUri: 'https://lh3.googleusercontent.com/avatar' }];
+    t.details.get.mockResolvedValue({ ...D, reviews });
+    const result = await t.ctl.one(ID);
+    expect(result.item).toMatchObject({ reviews, photoCount: 2 });
+    expect(t.sqls.map(({ sql }) => sql).join(' ')).not.toMatch(/discovery_review|discovery_photos/);
+  });
+
+  it('keeps the discovered page available without media when Google details are unavailable', async () => {
+    const t = make();
+    t.details.get.mockResolvedValue(null);
+    const result = await t.ctl.one(ID);
+    expect(result.item).toMatchObject({ name: 'Stay in Manali', photoCount: 0, reviews: [] });
+  });
+
   it('photo route 404s a non-open id before touching Google', async () => {
     const t = make([]);
     await expect(t.ctl.photo(ID, t.res)).rejects.toBeInstanceOf(NotFoundException);

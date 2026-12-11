@@ -8,7 +8,7 @@ import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
 import { AuthGuard } from '../src/auth/auth.guard';
-import { SupabaseProvider } from '../src/auth/supabase.provider';
+import { StorageService } from '../src/storage/storage.service';
 import { ApiExceptionFilter } from '../src/common/filters/api-exception.filter';
 import { ResponseMessageInterceptor } from '../src/common/interceptors/response-message.interceptor';
 import { ListingEntity, UserEntity } from '../src/entities';
@@ -78,19 +78,13 @@ describe('host listing submission, API only (Mohali pin)', () => {
           },
         },
         {
-          provide: SupabaseProvider,
+          provide: StorageService,
           useValue: {
-            client: {
-              storage: {
-                from: () => ({
-                  upload: async (_p: string, body: any) => {
-                    if (body && typeof body.on === 'function') await new Promise<void>((res) => (body.on('data', () => {}), body.on('end', () => res()), body.on('error', () => res())));
-                    return { error: null };
-                  },
-                  getPublicUrl: (p: string) => ({ data: { publicUrl: `https://storage.test/${p}` } }),
-                }),
-              },
-            },
+            upload: async (_bucket: string, _p: string, body: any) => {
+              if (body && typeof body.on === 'function') await new Promise<void>((res) => (body.on('data', () => {}), body.on('end', () => res()), body.on('error', () => res())));
+              return { error: null };
+          },
+          publicUrl: (_bucket: string, p: string) => `https://storage.test/${p}`,
           },
         },
       ],

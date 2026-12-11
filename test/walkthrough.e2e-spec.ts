@@ -9,7 +9,7 @@ import { Test } from '@nestjs/testing';
 import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
 import { exiftool } from 'exiftool-vendored';
 import { AuthGuard } from '../src/auth/auth.guard';
-import { SupabaseProvider } from '../src/auth/supabase.provider';
+import { StorageService } from '../src/storage/storage.service';
 import { ApiExceptionFilter } from '../src/common/filters/api-exception.filter';
 import { ResponseMessageInterceptor } from '../src/common/interceptors/response-message.interceptor';
 import { ListingEntity, UserEntity } from '../src/entities';
@@ -95,28 +95,22 @@ describe('POST /api/host/listings/media/walkthrough', () => {
           },
         },
         {
-          provide: SupabaseProvider,
+          provide: StorageService,
           useValue: {
-            client: {
-              storage: {
-                from: () => ({
-                  upload: async (p: string, stream: NodeJS.ReadableStream | Buffer) => {
-                    if (Buffer.isBuffer(stream)) {
-                      uploadedBuffers[p] = stream;
-                      uploads.push(p);
-                      return { error: null };
-                    }
-                    if (storageBehaviour === 'throws') throw new Error('storage exploded');
-                    if (storageBehaviour === 'slow') await new Promise((r) => setTimeout(r, 4000));
-                    await new Promise<void>((res, rej) => (stream.on('data', () => {}), stream.on('end', () => res()), stream.on('error', rej)));
-                    if (storageBehaviour === 'error') return { error: { message: 'bucket unavailable' } };
-                    uploads.push(p);
-                    return { error: null };
-                  },
-                  getPublicUrl: (p: string) => ({ data: { publicUrl: `https://storage.test/${p}` } }),
-                }),
-              },
-            },
+            upload: async (_bucket: string, p: string, stream: NodeJS.ReadableStream | Buffer) => {
+              if (Buffer.isBuffer(stream)) {
+                uploadedBuffers[p] = stream;
+                uploads.push(p);
+                return { error: null };
+              }
+              if (storageBehaviour === 'throws') throw new Error('storage exploded');
+              if (storageBehaviour === 'slow') await new Promise((r) => setTimeout(r, 4000));
+              await new Promise<void>((res, rej) => (stream.on('data', () => {}), stream.on('end', () => res()), stream.on('error', rej)));
+              if (storageBehaviour === 'error') throw new Error('bucket unavailable');
+              uploads.push(p);
+              return { error: null };
+          },
+          publicUrl: (_bucket: string, p: string) => `https://storage.test/${p}`,
           },
         },
       ],
@@ -373,16 +367,10 @@ describe('POST /api/host/listings/media/photos', () => {
           },
         },
         {
-          provide: SupabaseProvider,
+          provide: StorageService,
           useValue: {
-            client: {
-              storage: {
-                from: () => ({
-                  upload: async (p: string, body: Buffer) => ((uploadedBuffers[p] = body), { error: null }),
-                  getPublicUrl: (p: string) => ({ data: { publicUrl: `https://storage.test/${p}` } }),
-                }),
-              },
-            },
+            upload: async (_bucket: string, p: string, body: Buffer) => ((uploadedBuffers[p] = body), { error: null }),
+            publicUrl: (_bucket: string, p: string) => `https://storage.test/${p}`,
           },
         },
       ],

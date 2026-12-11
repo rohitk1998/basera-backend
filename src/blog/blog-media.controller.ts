@@ -2,7 +2,6 @@ import {
   BadRequestException,
   Controller,
   HttpCode,
-  InternalServerErrorException,
   PayloadTooLargeException,
   Post,
   UploadedFile,
@@ -14,7 +13,7 @@ import { Throttle } from '@nestjs/throttler';
 import { randomUUID } from 'crypto';
 import { AdminGuard } from '../auth/admin.guard';
 import { ResponseMessage } from '../common/decorators/response-message.decorator';
-import { SupabaseProvider } from '../auth/supabase.provider';
+import { StorageService } from '../storage/storage.service';
 import {
   STORY_MEDIA_MAX_BYTES,
   sniffStoryImage,
@@ -26,7 +25,7 @@ type UploadedImage = { buffer?: Buffer; size: number };
 
 @Controller('api/admin/blog')
 export class BlogMediaController {
-  constructor(private readonly supabase: SupabaseProvider) {}
+  constructor(private readonly storage: StorageService) {}
 
   @UseGuards(AdminGuard)
   @Throttle({ default: { ttl: 60_000, limit: 30 } })
@@ -45,9 +44,7 @@ export class BlogMediaController {
     if (!kind) throw new BadRequestException('Images must be JPEG, PNG or WebP.');
 
     const path = `${randomUUID()}.${kind.ext}`;
-    const bucket = this.supabase.client.storage.from(BLOG_MEDIA_BUCKET);
-    const { error } = await bucket.upload(path, file.buffer, { contentType: kind.contentType });
-    if (error) throw new InternalServerErrorException('Upload failed. Please try again.');
-    return { url: bucket.getPublicUrl(path).data.publicUrl };
+    await this.storage.upload(BLOG_MEDIA_BUCKET, path, file.buffer, kind.contentType);
+    return { url: this.storage.publicUrl(BLOG_MEDIA_BUCKET, path) };
   }
 }

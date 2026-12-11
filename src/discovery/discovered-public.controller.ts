@@ -1,20 +1,18 @@
-import { Controller, Get, Optional, NotFoundException, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
+import { Controller, Get, NotFoundException, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { DataSource } from 'typeorm';
 import { GooglePlacesClient } from './google-places.client';
 import { DiscoveredDetailsService } from './discovered-details.service';
-import { DiscoveryMediaService } from './discovery-media.service';
 import { discoveredOpenSql } from './discovered-predicate';
 
-const ATTRIBUTION = 'Place data, photos and reviews from Google Maps.';
+const ATTRIBUTION = 'Listing information, photos and reviews from Google Maps.';
 const PHOTO_BUDGET = Number(process.env.DISCOVERED_PHOTOS_DAILY_BUDGET ?? 2000);
 
 /**
- * Public, unauthenticated, read-only. Shows properties found on Google that no host has claimed yet, clearly as
- * "not yet verified". Name/address/rating/photo are fetched LIVE from Google and held in memory for 30 minutes at most
- * (never written to our database); photos and reviews are served from our permanent copy (DiscoveryMediaService) when stored. Nothing here can book, message or reveal a phone number; a guest can only send a
- * request (POST /api/inquiries with candidateRef).
+ * Public read-only details for unclaimed discovered properties. Local rows
+ * determine visibility and the Place ID. Google Places supplies guest-facing
+ * photos, reviews and reviewer avatars.
  */
 @Controller('api/discovered')
 export class DiscoveredPublicController {
@@ -25,7 +23,6 @@ export class DiscoveredPublicController {
     private readonly ds: DataSource,
     private readonly places: GooglePlacesClient,
     private readonly details: DiscoveredDetailsService,
-    @Optional() private readonly media?: DiscoveryMediaService,
   ) {}
 
   private districtCache: { at: number; map: Map<string, string> } | null = null;
@@ -54,23 +51,24 @@ export class DiscoveredPublicController {
 
   private async toItem(full: boolean, districts: Map<string, string>, r: { id: string; external_place_id: string; discovery_destination: string | null; lat: number | null; lng: number | null; pd?: any }) {
     const d = await this.details.get(r.external_place_id);
-    if (!d?.name) return null; // Google unavailable/closed: show nothing rather than a blank card
+    if (!d?.name && !full) return null;
     const town = (r.discovery_destination ?? '').toLowerCase();
+    const storedTitle = typeof r.pd?.title === 'string' ? r.pd.title.trim() : '';
     return {
       id: r.id,
       destination: r.discovery_destination,
       district: districts.get(town) ?? null,
       lat: r.lat,
       lng: r.lng,
-      name: d.name,
-      address: d.address,
-      rating: d.rating,
-      ratingCount: d.ratingCount,
-      mapsUrl: d.mapsUrl,
-      photoUrl: d.photoName ? `/api/discovered/${r.id}/photo` : null,
-      photoCount: d.photoNames.length,
+      name: d?.name || storedTitle || (r.discovery_destination ? `Stay in ${r.discovery_destination}` : 'Discovered stay'),
+      address: d?.address ?? null,
+      rating: d?.rating ?? null,
+      ratingCount: d?.ratingCount ?? null,
+      mapsUrl: d?.mapsUrl ?? null,
+      photoUrl: d?.photoName ? `/api/discovered/${r.id}/photo` : null,
+      photoCount: d?.photoNames.length ?? 0,
       verified: false,
-      ...(full ? { summary: d.summary, amenities: d.amenities, reviews: d.reviews, owner: DiscoveredPublicController.ownerFields(r.pd) } : {}),
+      ...(full ? { summary: d?.summary ?? null, amenities: d?.amenities ?? [], reviews: d?.reviews ?? [], owner: DiscoveredPublicController.ownerFields(r.pd) } : {}),
     };
   }
 
@@ -135,14 +133,8 @@ export class DiscoveredPublicController {
       `SELECT ${DiscoveredPublicController.COLS} FROM listings WHERE id = $1 AND ${DiscoveredPublicController.OPEN}`,
       [id],
     );
-    const item: any = rows[0] ? await this.toItem(true, await this.districtMap(), rows[0]) : null;
-    if (!item) throw new NotFoundException();
-    // Our permanent copy wins over the live Google payload; absent rows keep the live values.
-    if (this.media) {
-      const [stored, reviews] = await Promise.all([this.media.photoCount(id), this.media.reviews(id)]);
-      if (stored > 0) { item.photoCount = stored; item.photoUrl = `/api/discovered/${id}/photo`; }
-      if (reviews.length > 0) item.reviews = reviews;
-    }
+    if (!rows[0]) throw new NotFoundException();
+    const item = await this.toItem(true, await this.districtMap(), rows[0]);
     return { success: true, item, attribution: ATTRIBUTION };
   }
 
@@ -161,29 +153,12 @@ export class DiscoveredPublicController {
       if (this.placeIds.size > 2000) this.placeIds.clear();
       this.placeIds.set(id, placeId);
     }
-    const stored = this.media ? await this.media.photo(id, idx) : null;
-    if (stored) return this.send(res, stored, 86_400);
     const d = await this.details.get(placeId);
     const name = d?.photoNames[idx] ?? null;
     const img = name ? await this.places.getPhoto(name, PHOTO_BUDGET) : null;
     if (!img) throw new NotFoundException();
-    this.send(res, img, 3600);
-  }
-
-  @Get(':id/review-avatar')
-  @Throttle({ default: { ttl: 60_000, limit: 120 } })
-  async reviewAvatar(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response, @Query('i') i?: string) {
-    const idx = Math.min(Math.max(parseInt(i ?? '0', 10) || 0, 0), 9);
-    const open = await this.ds.query(`SELECT 1 FROM listings WHERE id = $1 AND ${DiscoveredPublicController.OPEN}`, [id]);
-    if (!open[0]) throw new NotFoundException();
-    const img = this.media ? await this.media.reviewAvatar(id, idx) : null;
-    if (!img) throw new NotFoundException();
-    this.send(res, img, 86_400);
-  }
-
-  private send(res: Response, img: { contentType: string; body: Buffer }, maxAge: number) {
     res.setHeader('Content-Type', img.contentType);
-    res.setHeader('Cache-Control', `public, max-age=${maxAge}, stale-while-revalidate=86400`);
+    res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
     res.send(img.body);
   }
 }

@@ -14,7 +14,7 @@ import { DataSource, Repository } from 'typeorm';
 import { GeocodeService } from './geocode.service';
 import { assertLocationAgrees, assertLocationIsValid, upgradeLegacyLocation } from './location.util';
 import { createReadStream } from 'fs';
-import { mkdtemp, readFile, rm, unlink, writeFile } from 'fs/promises';
+import { mkdtemp, readFile, rm, stat, unlink, writeFile } from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { createHash, randomUUID } from 'crypto';
@@ -22,7 +22,7 @@ import { ExifTool, type Tags } from 'exiftool-vendored';
 import { ListingEntity, UserEntity } from '../entities';
 import { assertHostIdVerified } from '../host-verification/host-id-gate.util';
 import { CaptureConfigService } from './capture-config.service';
-import { SupabaseProvider } from '../auth/supabase.provider';
+import { StorageService } from '../storage/storage.service';
 import { RedisService } from '../redis/redis.service';
 import { SEARCH_CACHE_VERSION_KEY } from './listings.service';
 import { ListingHistoryService } from './listing-history.service';
@@ -190,7 +190,7 @@ export class HostListingsService implements OnModuleDestroy {
     private readonly listings: Repository<ListingEntity>,
     @InjectRepository(UserEntity)
     private readonly profiles: Repository<UserEntity>,
-    private readonly supabase: SupabaseProvider,
+    private readonly storage: StorageService,
     private readonly redis: RedisService,
     @InjectDataSource()
     private readonly dataSource: DataSource,
@@ -337,20 +337,8 @@ export class HostListingsService implements OnModuleDestroy {
       const clean = await this.stripImageMetadata(file.buffer!);
 
       const storagePath = `${userId}/photos/${randomUUID()}.jpg`;
-      const { error: uploadError } = await this.supabase.client.storage
-        .from('listing-media')
-        .upload(storagePath, clean, { contentType: 'image/jpeg' });
-      if (uploadError) {
-        throw new InternalServerErrorException(
-          'Upload failed. Please try again.',
-        );
-      }
-
-      const {
-        data: { publicUrl },
-      } = this.supabase.client.storage
-        .from('listing-media')
-        .getPublicUrl(storagePath);
+      await this.storage.upload('listing-media', storagePath, clean, 'image/jpeg');
+      const publicUrl = this.storage.publicUrl('listing-media', storagePath);
 
       const receiptKey = captureReceiptKey(userId, publicUrl);
       const receipt = JSON.stringify(records[i]);
@@ -520,9 +508,7 @@ export class HostListingsService implements OnModuleDestroy {
       }
 
       const storagePath = `${userId}/walkthrough/${randomUUID()}.${ext}`;
-      const walkthroughVideoUrl = this.supabase.client.storage
-        .from('listing-media')
-        .getPublicUrl(storagePath).data.publicUrl;
+      const walkthroughVideoUrl = this.storage.publicUrl('listing-media', storagePath);
 
       const walkthroughToken = randomUUID();
       const tokenKey = walkthroughTokenKey(userId, walkthroughToken);
@@ -573,22 +559,16 @@ export class HostListingsService implements OnModuleDestroy {
     stream.on('error', (err) => this.logger.warn(`walkthrough video read failed: ${err.message}`));
 
     void (async () => {
-      let timer: NodeJS.Timeout | undefined;
       try {
-        const upload = this.supabase.client.storage
-          .from('listing-media')
-          .upload(storagePath, stream, { contentType: mimetype, duplex: 'half' });
-        const timeout = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('upload timed out after 10 minutes')), 10 * 60 * 1000);
+        const { size } = await stat(filePath);
+        await this.storage.upload('listing-media', storagePath, stream, mimetype, {
+          contentLength: size, timeoutMs: 10 * 60 * 1000,
         });
-        const { error } = await Promise.race([upload, timeout]);
-        if (error) throw new Error(error.message);
       } catch (err) {
         this.logger.warn(`walkthrough video upload failed: ${(err as Error).message}`);
 
         await this.redis.del(tokenKey).catch(() => {});
       } finally {
-        if (timer) clearTimeout(timer);
         stream.destroy();
         await unlink(filePath).catch(() => {});
       }
@@ -892,18 +872,11 @@ export class HostListingsService implements OnModuleDestroy {
 
   private async walkthroughVideoMissing(videoUrl: string): Promise<boolean> {
     try {
-      const marker = '/listing-media/';
-      const at = videoUrl.indexOf(marker);
-      if (at < 0) return false;
-      const full = decodeURIComponent(videoUrl.slice(at + marker.length).split('?')[0]);
-      const slash = full.lastIndexOf('/');
-      const dir = full.slice(0, slash);
-      const name = full.slice(slash + 1);
-      const { data, error } = await this.supabase.client.storage
-        .from('listing-media')
-        .list(dir, { search: name, limit: 5 });
-      if (error || !Array.isArray(data)) return false;
-      return !data.some((f) => f.name === name);
+      const marker = '/api/storage/media/listing-media/';
+      const pathname = new URL(videoUrl).pathname;
+      if (!pathname.startsWith(marker)) return false;
+      const key = decodeURIComponent(pathname.slice(marker.length));
+      return !(await this.storage.exists('listing-media', key));
     } catch (err) {
       this.logger.warn(`walkthrough video presence check failed: ${(err as Error).message}`);
       return false;
