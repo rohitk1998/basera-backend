@@ -21,31 +21,24 @@ function qb(result: Record<string, unknown>) {
 
 function makeService(
   access: Record<string, jest.Mock>,
-  profiles: unknown[] = [],
   users: unknown[] = [],
 ) {
-  const profilesRepo = {
+  const usersRepo = {
     findOne: jest.fn().mockResolvedValue(null),
-    upsert: jest.fn().mockResolvedValue(undefined),
+    update: jest.fn().mockResolvedValue(undefined),
     createQueryBuilder: jest.fn().mockReturnValue(
       qb({
-        getMany: jest.fn().mockResolvedValue(profiles),
+        getMany: jest.fn().mockResolvedValue(users),
         getCount: jest.fn().mockResolvedValue(3),
       }),
     ),
   };
-  const usersRepo = {
-    createQueryBuilder: jest
-      .fn()
-      .mockReturnValue(qb({ getMany: jest.fn().mockResolvedValue(users) })),
-  };
   const service = new GuestProfileService(
-    profilesRepo as never,
     usersRepo as never,
     {} as never,
     access as never,
   );
-  return { service, profilesRepo };
+  return { service, usersRepo };
 }
 
 describe('GuestProfileService', () => {
@@ -59,21 +52,20 @@ describe('GuestProfileService', () => {
     });
   });
 
-  it('upserts the profile and echoes it back', async () => {
-    const { service, profilesRepo } = makeService({});
+  it('updates the profile and echoes it back', async () => {
+    const { service, usersRepo } = makeService({});
     const out = await service.updateProfile('u1', {
       visible: true,
       headline: 'Designer',
       homeCountry: undefined,
     });
-    expect(profilesRepo.upsert).toHaveBeenCalledWith(
+    expect(usersRepo.update).toHaveBeenCalledWith(
+      'u1',
       expect.objectContaining({
-        user_id: 'u1',
-        visible: true,
-        headline: 'Designer',
-        home_country: null,
+        guest_profile_visible: true,
+        guest_profile_headline: 'Designer',
+        guest_profile_home_country: null,
       }),
-      ['user_id'],
     );
     expect(out.visible).toBe(true);
   });
@@ -111,15 +103,10 @@ describe('GuestProfileService', () => {
       access,
       [
         {
-          user_id: 'a',
-          headline: 'Dev',
-          home_country: 'India',
-          work_status: 'Remote',
-        },
-      ],
-      [
-        {
           id: 'a',
+          guest_profile_headline: 'Dev',
+          guest_profile_home_country: 'India',
+          guest_profile_work_status: 'Remote',
           full_name: 'Asha Verma',
           avatar_url: null,
           email: 'secret',

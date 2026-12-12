@@ -5,6 +5,7 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/types';
 import { ResponseMessage } from '../common/decorators/response-message.decorator';
 import { AssignInquiryDto, InquiryActionDto, ListInquiriesQueryDto } from './dto/admin-inquiry.dto';
+import { ManualInquiryDto } from './dto/assisted-reservation.dto';
 import { InquiriesService } from './inquiries.service';
 
 @Controller('api/admin/inquiries')
@@ -16,6 +17,11 @@ export class AdminInquiriesController {
   @Get()
   list(@Query() q: ListInquiriesQueryDto) {
     return this.service.list(q);
+  }
+
+  @Post()
+  create(@CurrentUser() u: AuthUser, @Body() dto: ManualInquiryDto) {
+    return this.service.createManual(dto, u.userId);
   }
 
   @Get('analytics')

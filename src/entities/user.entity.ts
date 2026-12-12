@@ -82,4 +82,19 @@ export class UserEntity {
 
   @Column({ type: 'timestamptz', nullable: true })
   refresh_token_expires_at: Date | null;
+
+  @Column('boolean', { default: false, select: false })
+  guest_profile_visible: boolean;
+
+  @Column('text', { nullable: true, select: false })
+  guest_profile_headline: string | null;
+
+  @Column('text', { nullable: true, select: false })
+  guest_profile_home_country: string | null;
+
+  @Column('text', { nullable: true, select: false })
+  guest_profile_work_status: string | null;
+
+  @Column('timestamptz', { nullable: true, select: false })
+  guest_profile_updated_at: Date | null;
 }

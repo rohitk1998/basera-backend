@@ -75,6 +75,8 @@ export class CalendarSyncService {
     const trimmed = rawUrl?.trim();
     if (!trimmed) {
       await this.dataSource.transaction(async (m) => {
+        await m.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text))', [listingId]);
+        await m.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text))', [listingId]);
         await m.delete(ListingCalendarBlockEntity, { listing_id: listingId });
         await m.update(ListingCalendarSyncEntity, { listing_id: listingId }, { import_url: null, last_synced_at: null, last_sync_error: null });
       });
@@ -110,6 +112,7 @@ export class CalendarSyncService {
     try {
       const ranges = parseIcs(assertIcalBody(await fetchCalendarText(row.import_url)));
       await this.dataSource.transaction(async (m) => {
+        await m.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text))', [row.listing_id]);
         await m.delete(ListingCalendarBlockEntity, { listing_id: row.listing_id });
         if (ranges.length > 0) {
           await m.insert(
@@ -173,6 +176,13 @@ export class CalendarSyncService {
         end,
       };
     });
+    const assisted = await this.dataSource.query(
+      "SELECT id,check_in::text,check_out::text FROM assisted_reservations WHERE listing_id=$1 AND status IN ('confirmed','completed')",
+      [listingId],
+    ) as { id: string; check_in: string; check_out: string }[];
+    events.push(...assisted.map((r) => ({
+      uid: `assisted-${r.id}@RhenBasera`, summary: 'RhenBasera assisted reservation', start: r.check_in, end: r.check_out,
+    })));
     return buildIcs('RhenBasera bookings', events);
   }
 }

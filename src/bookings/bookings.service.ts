@@ -298,7 +298,7 @@ export class BookingsService {
   /**
    * Turnover-buffer check on top of findOverlap: other blocking bookings whose
    * range, widened by the listing's buffer_days, clashes with the stay.
-   * buffer 0 (or no listing_pricing row) is a no-op, so behaviour is unchanged.
+   * buffer 0 (or no saved buffer) is a no-op, so behaviour is unchanged.
    */
   private async hasBufferConflict(
     repo: Repository<BookingEntity>,

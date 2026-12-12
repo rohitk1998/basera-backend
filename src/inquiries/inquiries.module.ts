@@ -15,6 +15,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
 import { workerProviders } from '../queue';
 import { AdminInquiriesController } from './admin-inquiries.controller';
+import { AssistedReservationsService } from './assisted-reservations.service';
+import { AdminAssistedReservationsController, GuestAssistedReservationsController, HostAssistedReservationsController } from './assisted-reservations.controller';
 import { InquiriesController } from './inquiries.controller';
 import { InquiriesProcessor, InquiriesScheduler } from './inquiries.scheduler';
 import { InquiriesService } from './inquiries.service';
@@ -32,8 +34,8 @@ import { InquiryOwnerRequestService } from './inquiry-owner-request.service';
     WhatsappModule,
     DiscoveryModule,
   ],
-  controllers: [InquiriesController, AdminInquiriesController],
-  providers: [InquiriesService, InquiryNoticeCore, InquiryGuestNotices, InquiryAdminNotices, InquiryOwnerRequestService, InquiriesScheduler, ...workerProviders(InquiriesProcessor)],
+  controllers: [InquiriesController, AdminInquiriesController, AdminAssistedReservationsController, GuestAssistedReservationsController, HostAssistedReservationsController],
+  providers: [InquiriesService, AssistedReservationsService, InquiryNoticeCore, InquiryGuestNotices, InquiryAdminNotices, InquiryOwnerRequestService, InquiriesScheduler, ...workerProviders(InquiriesProcessor)],
   exports: [InquiriesService],
 })
 export class InquiriesModule {}

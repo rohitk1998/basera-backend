@@ -60,15 +60,3 @@ export class ClaimDisputeEntity {
   @Column({ type: 'timestamptz', nullable: true }) resolved_at: Date | null;
   @Column({ type: 'text', nullable: true }) resolution: string | null;
 }
-
-@Entity('property_members')
-@Index(['listing_id', 'user_id'], { unique: true })
-export class PropertyMemberEntity {
-  @PrimaryGeneratedColumn('uuid') id: string;
-  @Column('uuid') listing_id: string;
-  @Column('uuid') user_id: string;
-  @Column('text') role: ClaimRole;
-  @Column({ type: 'uuid', nullable: true }) granted_by: string | null;
-  @Column({ type: 'timestamptz', default: () => 'now()' }) granted_at: Date;
-  @Column({ type: 'timestamptz', nullable: true }) revoked_at: Date | null;
-}

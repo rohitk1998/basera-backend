@@ -14,6 +14,9 @@ export class InquiryEntity {
   @Column({ type: 'text' })
   access_token_hash: string;
 
+  @Column({ type: 'text', default: 'website' })
+  intake_channel: 'website' | 'phone' | 'whatsapp';
+
   @Column('uuid', { nullable: true })
   guest_user_id: string | null;
 

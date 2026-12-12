@@ -54,6 +54,7 @@ export interface DispatchResult {
 /** Typed outcome of one email send attempt (or of the bounded retry around it). */
 export interface EmailSendResult {
   ok: boolean;
+  providerId?: string;
   retryable: boolean;
   error?: string;
   /** True when nothing was attempted (no template / no provider key). */
@@ -357,7 +358,7 @@ export class NotificationsService {
     return `${this.appUrl}/settings`;
   }
 
-  async sendEmailOnce(to: string, event: string, data: Record<string, unknown>): Promise<EmailSendResult> {
+  async sendEmailOnce(to: string, event: string, data: Record<string, unknown>, idempotencyKey?: string): Promise<EmailSendResult> {
     const template = EMAIL_TEMPLATES[event];
     if (!template) return { ok: false, retryable: false, skipped: true };
 
@@ -399,16 +400,19 @@ export class NotificationsService {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
+          ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ from, to, subject, html, ...(Object.keys(headers).length ? { headers } : {}) }),
+        ...(idempotencyKey ? { signal: AbortSignal.timeout(10000) } : {}),
       });
 
       if (!res.ok) {
         const err = await res.text();
         return { ok: false, retryable: res.status >= 500 || res.status === 429, error: err };
       }
-      return { ok: true, retryable: false };
+      const accepted = idempotencyKey ? await res.json().catch(() => null) as { id?: string } | null : null;
+      return { ok: true, retryable: false, ...(accepted?.id ? { providerId: accepted.id } : {}) };
     } catch (e: any) {
       return { ok: false, retryable: true, error: e?.message ?? String(e) };
     }

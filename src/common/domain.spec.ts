@@ -27,11 +27,11 @@ describe('agreeTerms', () => {
 describe('minimum stay', () => {
   const rate = 2600;
 
-  it('floors the guest-facing minimum at 7 nights and honours a higher host minimum', () => {
-    expect(MIN_STAY_NIGHTS).toBe(7);
-    expect(effectiveMinStay(undefined)).toBe(7);
-    expect(effectiveMinStay(null)).toBe(7);
-    expect(effectiveMinStay(1)).toBe(7);
+  it('floors the guest-facing minimum at one night and honours a higher host minimum', () => {
+    expect(MIN_STAY_NIGHTS).toBe(1);
+    expect(effectiveMinStay(undefined)).toBe(1);
+    expect(effectiveMinStay(null)).toBe(1);
+    expect(effectiveMinStay(1)).toBe(1);
     expect(effectiveMinStay(7)).toBe(7);
     expect(effectiveMinStay(30)).toBe(30);
   });

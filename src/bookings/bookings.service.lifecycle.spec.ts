@@ -104,7 +104,7 @@ describe('BookingsService.create (double-booking, reference, idempotency)', () =
     const { service, ds, qb, bookingsRepo } = makeService();
     const order: string[] = [];
     ds.query.mockImplementation(async (sql: string) => {
-      if (sql.includes('listing_pricing')) return []; // turnover-buffer lookup, not part of the ordering under test
+      if (sql.includes('select buffer_days from listings')) return []; // turnover-buffer lookup, not part of the ordering under test
       order.push(sql.includes('advisory') ? 'lock' : 'q');
     });
     qb.getOne.mockImplementation(async () => {

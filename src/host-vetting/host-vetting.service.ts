@@ -6,7 +6,6 @@ import { ListingEntity, UserEntity } from '../entities';
 import { AddAuditDto, SetRatingDto } from './host-vetting.dto';
 import { DEFAULT_AUDIT_STALE_DAYS, DEFAULT_DUE_LIMIT, DEFAULT_MIN_RATING } from './host-vetting.constants';
 import { ListingAuditEntity } from './listing-audit.entity';
-import { ListingVettingEntity } from './listing-vetting.entity';
 
 type DueRow = {
   listing_id: string;
@@ -19,7 +18,6 @@ type DueRow = {
 @Injectable()
 export class HostVettingService {
   constructor(
-    @InjectRepository(ListingVettingEntity) private readonly vetting: Repository<ListingVettingEntity>,
     @InjectRepository(ListingAuditEntity) private readonly audits: Repository<ListingAuditEntity>,
     @InjectRepository(ListingEntity) private readonly listings: Repository<ListingEntity>,
     private readonly config: ConfigService,
@@ -36,7 +34,10 @@ export class HostVettingService {
     }
   }
 
-  private present(row: ListingVettingEntity | null) {
+  private present(row: Pick<ListingEntity,
+    'external_rating' | 'external_rating_source' | 'external_review_count' | 'external_url'
+    | 'vetting_checked_by' | 'vetting_checked_at'
+  > | null) {
     const minRating = this.minRating();
     const rating = row?.external_rating == null ? null : Number(row.external_rating);
     return {
@@ -44,8 +45,8 @@ export class HostVettingService {
       source: row?.external_rating_source ?? null,
       reviewCount: row?.external_review_count ?? null,
       url: row?.external_url ?? null,
-      checkedBy: row?.checked_by ?? null,
-      checkedAt: row?.checked_at ?? null,
+      checkedBy: row?.vetting_checked_by ?? null,
+      checkedAt: row?.vetting_checked_at ?? null,
       minRating,
       // Surfaced only: approval is deliberately not gated on this (product decision).
       meetsThreshold: rating === null ? null : rating >= minRating,
@@ -55,7 +56,13 @@ export class HostVettingService {
   async getVetting(listingId: string) {
     await this.assertListing(listingId);
     const [row, history] = await Promise.all([
-      this.vetting.findOne({ where: { listing_id: listingId } }),
+      this.listings.findOne({
+        where: { id: listingId },
+        select: {
+          external_rating: true, external_rating_source: true, external_review_count: true,
+          external_url: true, vetting_checked_by: true, vetting_checked_at: true,
+        },
+      }),
       this.audits.find({ where: { listing_id: listingId }, order: { created_at: 'DESC' } }),
     ]);
     const auditorIds = [...new Set(history.map((a) => a.auditor_id).filter((id): id is string => !!id))];
@@ -78,19 +85,17 @@ export class HostVettingService {
 
   async setRating(listingId: string, adminId: string, dto: SetRatingDto) {
     await this.assertListing(listingId);
-    await this.vetting.upsert(
-      {
-        listing_id: listingId,
-        external_rating: dto.rating.toFixed(1),
-        external_rating_source: dto.source,
-        external_review_count: dto.reviewCount,
-        external_url: dto.url ?? null,
-        checked_by: adminId,
-        checked_at: new Date(),
-      },
-      ['listing_id'],
-    );
-    return this.present(await this.vetting.findOne({ where: { listing_id: listingId } }));
+    const values = {
+      external_rating: dto.rating.toFixed(1),
+      external_rating_source: dto.source,
+      external_review_count: dto.reviewCount,
+      external_url: dto.url ?? null,
+      vetting_checked_by: adminId,
+      vetting_checked_at: new Date(),
+    };
+    const result = await this.listings.update(listingId, values);
+    if (!result.affected) throw new NotFoundException('Listing not found.');
+    return this.present(values);
   }
 
   async addAudit(listingId: string, adminId: string, dto: AddAuditDto) {

@@ -129,7 +129,7 @@ describe('discovered listings are never public', () => {
   it('host-vetting due list excludes discovered', async () => {
     const sqls: string[] = [];
     const repo: any = { query: async (s: string) => { sqls.push(s); return []; } };
-    const svc = new HostVettingService({} as any, {} as any, repo, { get: () => undefined } as any);
+    const svc = new HostVettingService({} as any, repo, { get: () => undefined } as any);
     await svc.listDue();
     expect(sqls.length).toBeGreaterThan(0);
     for (const s of sqls) expect(s).toContain('l.is_discovered = false');

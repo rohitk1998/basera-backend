@@ -14,7 +14,7 @@ export type PricingRow = {
 
 const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null);
 
-/** Flattens the zod-validated property into the typed listing_pricing row. Money stays integer rupees. */
+/** Flattens the zod-validated property into the typed listing pricing columns. Money stays integer rupees. */
 export function toPricingRow(p: Record<string, any>): PricingRow {
   return {
     daily_rate: Math.round(Number(p.dailyBaseRate)),
@@ -31,17 +31,13 @@ export function toPricingRow(p: Record<string, any>): PricingRow {
   };
 }
 
-export const UPSERT_PRICING_SQL = `
-INSERT INTO listing_pricing (listing_id, daily_rate, weekly_price, monthly_price, security_deposit,
-  electricity_mode, electricity_charge, cleaning_charge, extra_guest_fee, included_guests,
-  utilities_included, buffer_days, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
-ON CONFLICT (listing_id) DO UPDATE SET
-  daily_rate = EXCLUDED.daily_rate, weekly_price = EXCLUDED.weekly_price, monthly_price = EXCLUDED.monthly_price,
-  security_deposit = EXCLUDED.security_deposit, electricity_mode = EXCLUDED.electricity_mode,
-  electricity_charge = EXCLUDED.electricity_charge, cleaning_charge = EXCLUDED.cleaning_charge,
-  extra_guest_fee = EXCLUDED.extra_guest_fee, included_guests = EXCLUDED.included_guests,
-  utilities_included = EXCLUDED.utilities_included, buffer_days = EXCLUDED.buffer_days, updated_at = now()`;
+export const UPDATE_PRICING_SQL = `
+UPDATE listings SET
+  daily_rate = $2, weekly_price = $3, monthly_price = $4, security_deposit = $5,
+  electricity_mode = $6, electricity_charge = $7, cleaning_charge = $8,
+  extra_guest_fee = $9, included_guests = $10, utilities_included = $11,
+  buffer_days = $12, pricing_updated_at = now()
+WHERE id = $1`;
 
 export function pricingParams(listingId: string, r: PricingRow): unknown[] {
   return [

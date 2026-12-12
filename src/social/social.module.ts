@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import {
   BookingEntity,
-  GuestProfileEntity,
   ListingEntity,
   MeetupEntity,
   MeetupMemberEntity,
@@ -27,7 +26,6 @@ import { StayChatService } from './stay-chat.service';
   imports: [
     TypeOrmModule.forFeature([
       BookingEntity,
-      GuestProfileEntity,
       ListingEntity,
       MeetupEntity,
       MeetupMemberEntity,

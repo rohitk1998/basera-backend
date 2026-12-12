@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import { PROVENANCE_SOURCES, assertProvenanceAllowed, type ProvenanceRecord } from './listing-provenance.util';
-import { UPSERT_PRICING_SQL, pricingParams, toPricingRow } from './listing-pricing.util';
+import { UPDATE_PRICING_SQL, pricingParams, toPricingRow } from './listing-pricing.util';
 
 export const LISTING_STATUSES = [
   'draft', 'in_review', 'needs_review', 'changes_needed', 'rejected', 'live', 'paused', 'archived',
@@ -57,7 +57,7 @@ export class ListingHistoryService {
   }
 
   async savePricing(listingId: string, property: Record<string, any>, manager?: EntityManager): Promise<void> {
-    await (manager ?? this.dataSource).query(UPSERT_PRICING_SQL, pricingParams(listingId, toPricingRow(property)));
+    await (manager ?? this.dataSource).query(UPDATE_PRICING_SQL, pricingParams(listingId, toPricingRow(property)));
   }
 }
 

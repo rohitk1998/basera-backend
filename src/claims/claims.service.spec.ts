@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { RequestMethod } from '@nestjs/common';
 import { RESPONSE_MESSAGE } from '../common/decorators/response-message.decorator';
 import { setLockBackends } from '../common/leader-lock';
+import { ListingEntity } from '../entities';
 import { AdminClaimsController, ClaimsController } from './claims.controller';
 import { ClaimEvidenceEntity, ClaimEventEntity, PropertyClaimEntity } from './claims.entities';
 import { ClaimsScheduler } from './claims.scheduler';
@@ -23,7 +24,6 @@ function build(opts: { claims?: Claim[]; evidence?: any[]; listing?: any; banned
   const evidence: any[] = opts.evidence ?? [];
   const events: any[] = [];
   const listing = { id: L1, host_id: null as string | null, is_discovered: true, status: 'discovered', ...(opts.listing ?? {}) };
-  const members: any[] = [];
   const query = jest.fn(async (sql: string, params: any[] = []) => {
     if (/FROM property_claims WHERE id/.test(sql)) return claims.filter((c) => c.id === params[0]);
     if (/FROM listings WHERE id/.test(sql)) return [listing];
@@ -34,7 +34,6 @@ function build(opts: { claims?: Claim[]; evidence?: any[]; listing?: any; banned
       }
       return [[], 0];
     }
-    if (/INSERT INTO property_members/.test(sql)) { members.push(params); return []; }
     return [];
   });
   const em: any = {
@@ -74,7 +73,7 @@ function build(opts: { claims?: Claim[]; evidence?: any[]; listing?: any; banned
   const crm = { markConverted: jest.fn(async () => null) };
   const redis = { incrementVersion: jest.fn(async () => 2) };
   const svc = new ClaimsService(dataSource, claimsRepo, evRepo, eventsRepo, usersRepo, storage, invitations, crm as any, undefined, redis as any);
-  return { redis, svc, claims, evidence, events, listing, members, storage, invitations, crm, evRepo, query };
+  return { redis, svc, claims, evidence, events, listing, storage, invitations, crm, evRepo, query };
 }
 
 const submitted = (id: string, user: string, extra: Partial<Claim> = {}): Claim => ({
@@ -82,12 +81,11 @@ const submitted = (id: string, user: string, extra: Partial<Claim> = {}): Claim 
 });
 
 describe('claim approval', () => {
-  it('hands the listing over as a DRAFT (never live) and grants membership + CRM conversion', async () => {
+  it('hands the listing over as a DRAFT (never live) and records CRM conversion', async () => {
     const t = build({ claims: [submitted(C1, U1)] });
     const r = await t.svc.approve(ADMIN, C1);
     expect(r.listingStatus).toBe('draft');
     expect(t.listing).toMatchObject({ host_id: U1, status: 'draft', is_discovered: false });
-    expect(t.members).toHaveLength(1);
     expect(t.crm.markConverted).toHaveBeenCalledWith(L1, U1);
     expect(t.events.map((e) => e.action)).toContain('approved');
   });
@@ -276,16 +274,14 @@ describe('misc', () => {
     expect(maskName('')).toBeNull();
   });
 
-  it('PropertyAccess.canManage: host or live member only', async () => {
-    const mk = (listing: any, count: number) => new PropertyAccess(
+  it('PropertyAccess.canManage: only the current host can manage a listing', async () => {
+    const mk = (listing: Pick<ListingEntity, 'id' | 'host_id'> | null) => new PropertyAccess(
       { findOne: async () => listing } as any,
-      { createQueryBuilder: () => ({ where() { return this; }, getCount: async () => count }) } as any,
     );
-    expect(await mk({ id: L1, host_id: U1 }, 0).canManage(U1, L1)).toBe(true);
-    expect(await mk({ id: L1, host_id: U1 }, 1).canManage(U2, L1)).toBe(true);
-    expect(await mk({ id: L1, host_id: U1 }, 0).canManage(U2, L1)).toBe(false);
-    expect(await mk({ id: L1, host_id: null, is_discovered: true }, 0).canManage(U2, L1)).toBe(false);
-    expect(await mk(null, 1).canManage(U1, L1)).toBe(false);
+    expect(await mk({ id: L1, host_id: U1 }).canManage(U1, L1)).toBe(true);
+    expect(await mk({ id: L1, host_id: U1 }).canManage(U2, L1)).toBe(false);
+    expect(await mk({ id: L1, host_id: null }).canManage(U2, L1)).toBe(false);
+    expect(await mk(null).canManage(U1, L1)).toBe(false);
   });
 
   it('every mutating claims handler declares @ResponseMessage', () => {

@@ -8,7 +8,7 @@ import { CrmModule } from '../crm/crm.module';
 import { CrmService } from '../crm/crm.service';
 import { StorageModule } from '../storage/storage.module';
 import { AdminClaimsController, ClaimsController } from './claims.controller';
-import { ClaimDisputeEntity, ClaimEvidenceEntity, ClaimEventEntity, PropertyClaimEntity, PropertyMemberEntity } from './claims.entities';
+import { ClaimDisputeEntity, ClaimEvidenceEntity, ClaimEventEntity, PropertyClaimEntity } from './claims.entities';
 import { CLAIM_CRM_HOOK, CLAIM_INVITATION_LOOKUP, SqlInvitationLookup } from './claims.providers';
 import { ClaimsScheduler } from './claims.scheduler';
 import { ClaimsService } from './claims.service';
@@ -19,7 +19,7 @@ import { PropertyAccess } from './property-access.service';
   imports: [
     RedisModule,
     TypeOrmModule.forFeature([
-      PropertyClaimEntity, ClaimEvidenceEntity, ClaimEventEntity, ClaimDisputeEntity, PropertyMemberEntity, ListingEntity, UserEntity,
+      PropertyClaimEntity, ClaimEvidenceEntity, ClaimEventEntity, ClaimDisputeEntity, ListingEntity, UserEntity,
     ]),
     AuthModule,
     StorageModule,

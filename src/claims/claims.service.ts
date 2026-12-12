@@ -34,7 +34,7 @@ import {
   type ClaimState,
   type EvidenceKind,
 } from './claims.constants';
-import { ClaimDisputeEntity, ClaimEvidenceEntity, ClaimEventEntity, PropertyClaimEntity, PropertyMemberEntity } from './claims.entities';
+import { ClaimDisputeEntity, ClaimEvidenceEntity, ClaimEventEntity, PropertyClaimEntity } from './claims.entities';
 import {
   CLAIM_CRM_HOOK,
   CLAIM_INVITATION_LOOKUP,
@@ -445,6 +445,7 @@ export class ClaimsService {
       const claimant = await em.findOne(UserEntity, { where: { id: claim.claimant_user_id } });
       if (!claimant || claimant.banned_at) throw new ForbiddenException('The claimant account cannot be approved.');
 
+      await em.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text))', [claim.listing_id]);
       await this.lockListing(em, claim.listing_id);
       const updated = rowsOf(await em.query(
         `UPDATE listings SET host_id = $1, claimed_by = $1, claimed_at = now(), is_discovered = false,
@@ -456,11 +457,6 @@ export class ClaimsService {
       if (updated.length === 0) throw new ConflictException('This property was already claimed.');
 
       await em.update(PropertyClaimEntity, id, { state: 'APPROVED', reviewer_id: adminId, decided_at: new Date(), decision_note: note?.trim() || null, updated_at: new Date() });
-      await em.query(
-        `INSERT INTO property_members (listing_id, user_id, role, granted_by) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (listing_id, user_id) DO UPDATE SET role = EXCLUDED.role, granted_by = EXCLUDED.granted_by, granted_at = now(), revoked_at = NULL`,
-        [claim.listing_id, claim.claimant_user_id, claim.role, adminId],
-      );
       await this.event(em, id, adminId, 'admin', 'approved', { listingStatus: 'draft' });
 
       const others = (await em.find(PropertyClaimEntity, { where: { listing_id: claim.listing_id } }))

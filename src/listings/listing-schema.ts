@@ -9,6 +9,9 @@ export const parseRupees = (v: unknown) => {
 };
 
 export const PROPERTY_TYPES = [
+  'homestay',
+  'cottage',
+  'campsite',
   'house',
   'flat',
   'barn',
@@ -292,9 +295,7 @@ export const listingSchema = basicsSchema
   .merge(pricingSchema)
   .merge(rulesSchema)
   .extend({
-    categories: z
-      .array(z.string())
-      .min(1, 'Pick at least one — this decides where guests find you.'),
+    categories: z.array(z.string()),
     amenities: z.array(z.string()).min(3, 'Pick at least three amenities.'),
   });
 

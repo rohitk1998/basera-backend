@@ -223,6 +223,17 @@ const INQUIRY_TEMPLATES: Record<string, Template> = {
 
 export const EMAIL_TEMPLATES: Record<string, Template> = {
   ...INQUIRY_TEMPLATES,
+  'assisted.reservation_update': (d, { appUrl, logoIconUrl }) => {
+    const subject = d.purpose === 'offer' ? 'Your written stay offer' : 'Update about your stay request';
+    return { subject, html: emailShell({
+      preheader: subject,
+      bodyHtml: `<p style="white-space:pre-wrap">${escapeHtml(d.message)}</p>`,
+      ctaLabel: d.offerLink ? 'Review offer' : undefined,
+      ctaLink: d.offerLink ? escapeHtml(d.offerLink) : undefined,
+      appUrl,
+      logoIconUrl,
+    }) };
+  },
   'verification.approved': verificationEmail('You are verified on RhenBasera', ['Your identity check was approved. You can now submit listings.'], 'Start listing'),
   'verification.rejected': verificationEmail('Your identity check was not approved', ['We could not approve your identity check. You can fix the issue and try again from Account &amp; Profile.'], 'Try again'),
   'verification.expired': verificationEmail('Your identity check expired', ['Your identity check expired before it was finished. Please start again when you are ready.'], 'Start again'),

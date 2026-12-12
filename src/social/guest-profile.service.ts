@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { BookingEntity, GuestProfileEntity, UserEntity } from '../entities';
+import { BookingEntity, UserEntity } from '../entities';
 import {
   SocialAccessService,
   SOCIAL_ELIGIBLE_BOOKING_STATUSES,
@@ -20,8 +20,6 @@ const GUESTS_LIST_LIMIT = 100;
 @Injectable()
 export class GuestProfileService {
   constructor(
-    @InjectRepository(GuestProfileEntity)
-    private readonly profilesRepo: Repository<GuestProfileEntity>,
     @InjectRepository(UserEntity)
     private readonly usersRepo: Repository<UserEntity>,
     @InjectRepository(BookingEntity)
@@ -30,7 +28,15 @@ export class GuestProfileService {
   ) {}
 
   async getProfile(userId: string): Promise<GuestProfileDto> {
-    const row = await this.profilesRepo.findOne({ where: { user_id: userId } });
+    const row = await this.usersRepo.findOne({
+      where: { id: userId },
+      select: {
+        guest_profile_visible: true,
+        guest_profile_headline: true,
+        guest_profile_home_country: true,
+        guest_profile_work_status: true,
+      },
+    });
     return toProfileDto(row);
   }
 
@@ -39,29 +45,28 @@ export class GuestProfileService {
     dto: UpdateGuestProfileDto,
   ): Promise<GuestProfileDto> {
     const values = {
-      user_id: userId,
-      visible: dto.visible,
-      headline: dto.headline ?? null,
-      home_country: dto.homeCountry ?? null,
-      work_status: dto.workStatus ?? null,
-      updated_at: new Date(),
+      guest_profile_visible: dto.visible,
+      guest_profile_headline: dto.headline ?? null,
+      guest_profile_home_country: dto.homeCountry ?? null,
+      guest_profile_work_status: dto.workStatus ?? null,
+      guest_profile_updated_at: new Date(),
     };
-    await this.profilesRepo.upsert(values, ['user_id']);
+    await this.usersRepo.update(userId, values);
     return toProfileDto(values);
   }
 
   /** Public: a bare count of opted-in guests with a stay at the listing. No identities. */
   async getListingSummary(listingId: string): Promise<ListingSummaryDto> {
     if (!isUuid(listingId)) return { guestsHereCount: 0 };
-    const guestsHereCount = await this.profilesRepo
+    const guestsHereCount = await this.usersRepo
       .createQueryBuilder('p')
-      .where('p.visible = true')
+      .where('p.guest_profile_visible = true')
       .andWhere((qb) => {
         const subQb = qb
           .subQuery()
           .select('1')
           .from(BookingEntity, 'b')
-          .where('b.guest_id = p.user_id AND b.listing_id = :listingId')
+          .where('b.guest_id = p.id AND b.listing_id = :listingId')
           .andWhere('b.status IN (:...statuses)');
         const sub = applyInProgressWindow(subQb, 'b').getQuery();
         return `EXISTS ${sub}`;
@@ -80,49 +85,43 @@ export class GuestProfileService {
     const ids = await this.access.listEligibleGuestIds(listingId, requesterId);
     if (ids.length === 0) return { count: 0, guests: [] };
 
-    const profiles = await this.profilesRepo
+    const users = await this.usersRepo
       .createQueryBuilder('p')
-      .where('p.user_id IN (:...ids) AND p.visible = true', { ids })
-      .orderBy('p.updated_at', 'DESC')
+      .select([
+        'p.id',
+        'p.full_name',
+        'p.avatar_url',
+        'p.guest_profile_headline',
+        'p.guest_profile_home_country',
+        'p.guest_profile_work_status',
+      ])
+      .where('p.id IN (:...ids) AND p.guest_profile_visible = true', { ids })
+      .orderBy('p.guest_profile_updated_at', 'DESC')
       .limit(GUESTS_LIST_LIMIT)
       .getMany();
-    if (profiles.length === 0) return { count: 0, guests: [] };
 
-    const users = await this.usersRepo
-      .createQueryBuilder('u')
-      .select(['u.id', 'u.full_name', 'u.avatar_url'])
-      .where('u.id IN (:...ids)', { ids: profiles.map((p) => p.user_id) })
-      .getMany();
-    const byId = new Map(users.map((u) => [u.id, u]));
-
-    const guests = profiles.flatMap((p): GuestCardDto[] => {
-      const user = byId.get(p.user_id);
-      if (!user) return [];
-      return [
-        {
-          userId: p.user_id,
-          firstName: toFirstName(user.full_name),
-          avatarUrl: user.avatar_url ?? null,
-          headline: p.headline ?? null,
-          homeCountry: p.home_country ?? null,
-          workStatus: p.work_status ?? null,
-        },
-      ];
-    });
+    const guests = users.map((user): GuestCardDto => ({
+      userId: user.id,
+      firstName: toFirstName(user.full_name),
+      avatarUrl: user.avatar_url ?? null,
+      headline: user.guest_profile_headline ?? null,
+      homeCountry: user.guest_profile_home_country ?? null,
+      workStatus: user.guest_profile_work_status ?? null,
+    }));
     return { count: guests.length, guests };
   }
 }
 
 function toProfileDto(
   row: Pick<
-    GuestProfileEntity,
-    'visible' | 'headline' | 'home_country' | 'work_status'
+    UserEntity,
+    'guest_profile_visible' | 'guest_profile_headline' | 'guest_profile_home_country' | 'guest_profile_work_status'
   > | null,
 ): GuestProfileDto {
   return {
-    visible: row?.visible ?? false,
-    headline: row?.headline ?? null,
-    homeCountry: row?.home_country ?? null,
-    workStatus: row?.work_status ?? null,
+    visible: row?.guest_profile_visible ?? false,
+    headline: row?.guest_profile_headline ?? null,
+    homeCountry: row?.guest_profile_home_country ?? null,
+    workStatus: row?.guest_profile_work_status ?? null,
   };
 }

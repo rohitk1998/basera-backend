@@ -50,7 +50,7 @@ describe('ListingHistoryService', () => {
   it('writes the typed pricing row', async () => {
     const query = jest.fn();
     await new ListingHistoryService({ query } as any).savePricing('l', { dailyBaseRate: 1000, monthlyPrice: 20000 });
-    expect(query.mock.calls[0][0]).toMatch(/INSERT INTO listing_pricing/);
+    expect(query.mock.calls[0][0]).toMatch(/UPDATE listings SET/);
     expect(query.mock.calls[0][1][3]).toBe(20000);
   });
 });

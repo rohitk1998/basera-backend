@@ -96,4 +96,28 @@ export class ListingEntity {
   /** Booking is gated separately from publication; only an admin can enable it. */
   @Column({ type: 'boolean', default: false })
   booking_eligible: boolean;
+
+  @Column('jsonb', { nullable: true, select: false })
+  guidebook_sections: { title: string; body: string }[] | null;
+
+  @Column('timestamptz', { nullable: true, select: false })
+  guidebook_updated_at: Date | null;
+
+  @Column('numeric', { precision: 2, scale: 1, nullable: true, select: false })
+  external_rating: string | null;
+
+  @Column('text', { nullable: true, select: false })
+  external_rating_source: string | null;
+
+  @Column('integer', { nullable: true, select: false })
+  external_review_count: number | null;
+
+  @Column('text', { nullable: true, select: false })
+  external_url: string | null;
+
+  @Column('uuid', { nullable: true, select: false })
+  vetting_checked_by: string | null;
+
+  @Column('timestamptz', { nullable: true, select: false })
+  vetting_checked_at: Date | null;
 }

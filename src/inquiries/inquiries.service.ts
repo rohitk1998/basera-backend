@@ -18,6 +18,8 @@ import { InquiryGuestNotices } from './inquiry-guest-notices.service';
 import { InquiryNoticeCore, type NoticeResult } from './inquiry-notice-core.service';
 import { InquiryOwnerRequestService, type SendToOwnerResult } from './inquiry-owner-request.service';
 import { CreateInquiryDto, CreateMyInquiryDto } from './dto/create-inquiry.dto';
+import { AssistedReservationsService } from './assisted-reservations.service';
+import type { ManualInquiryDto } from './dto/assisted-reservation.dto';
 import { ListInquiriesQueryDto } from './dto/admin-inquiry.dto';
 import {
   ACTIVE_STATES,
@@ -78,6 +80,7 @@ export class InquiriesService {
     private readonly adminNotices: InquiryAdminNotices,
     private readonly ownerRequest: InquiryOwnerRequestService,
     @Optional() private readonly places?: GooglePlacesClient,
+    @Optional() private readonly assisted?: AssistedReservationsService,
   ) {}
 
   // ---------------------------------------------------------------- public
@@ -130,7 +133,18 @@ export class InquiriesService {
     );
   }
 
-  async create(dto: CreateInquiryDto, now = new Date(), opts: { userId?: string; consentVersion?: string } = {}): Promise<CreateInquiryResult> {
+  async createManual(dto: ManualInquiryDto, actor: string) {
+    const listing = dto.candidateRef && await this.listings.findOne({
+      where: { id: dto.candidateRef, is_discovered: true, status: 'discovered' },
+      select: { id: true, discovery_destination: true },
+    });
+    if (!listing) throw new BadRequestException('Choose an unclaimed imported listing.');
+    if (!dto.checkIn || !dto.checkOut) throw new BadRequestException('Check-in and checkout are required.');
+    return this.create({ ...dto, targetListingId: undefined, destination: listing.discovery_destination ?? 'Himachal Pradesh' },
+      new Date(), { intake: dto.channel, actorId: actor });
+  }
+
+  async create(dto: CreateInquiryDto, now = new Date(), opts: { userId?: string; consentVersion?: string; intake?: 'phone' | 'whatsapp'; actorId?: string } = {}): Promise<CreateInquiryResult> {
     if (dto.consentContact !== true) throw new BadRequestException('You must agree to be contacted about this request.');
     const dateError = validateDates(dto.checkIn, dto.checkOut, now);
     if (dateError) throw new BadRequestException(dateError);
@@ -157,16 +171,24 @@ export class InquiriesService {
       candidateId = c?.id ?? null;
     }
 
-    const hash = dedupeHash({
+    const dedupeParts = {
       phone: dto.guestPhone,
       email: dto.guestEmail,
-      targetListingId: targetId,
+      targetListingId: targetId ?? candidateId,
       destination,
       checkIn: dto.checkIn,
       checkOut: dto.checkOut,
-    });
+    };
+    const hash = dedupeHash(dedupeParts);
+    const createdAt = MoreThan(new Date(now.getTime() - INQUIRY_DEDUPE_WINDOW_MS));
+    const currentKey = { dedupe_key: Like(`${hash}:%`), created_at: createdAt };
+    // Older discovery enquiries were keyed by destination. Match those only on the same listing.
     const existing = await this.inquiries.findOne({
-      where: { dedupe_key: Like(`${hash}:%`), created_at: MoreThan(new Date(now.getTime() - INQUIRY_DEDUPE_WINDOW_MS)) },
+      where: candidateId ? [currentKey, {
+        dedupe_key: Like(`${dedupeHash({ ...dedupeParts, targetListingId: null })}:%`),
+        candidate_listing_id: candidateId,
+        created_at: createdAt,
+      }] : currentKey,
       order: { created_at: 'DESC' },
     });
     if (existing) return { publicRef: existing.public_ref, accessToken: null, duplicate: true };
@@ -174,6 +196,7 @@ export class InquiriesService {
     const token = generateAccessToken();
     const row = this.inquiries.create({
       public_ref: generatePublicRef(),
+      ...(opts.intake ? { intake_channel: opts.intake } : {}),
       access_token_hash: hashToken(token),
       guest_user_id: opts.userId ?? null,
       guest_name: dto.guestName.trim(),
@@ -217,7 +240,8 @@ export class InquiriesService {
         this.messages.create({ inquiry_id: saved.id, direction: 'internal', channel: 'internal', body: `Requirements: ${saved.requirements}`, actor_id: null }),
       );
     }
-    await this.recordEvent(saved.id, 'created', null, 'NEW', null, {
+    await this.recordEvent(saved.id, 'created', null, 'NEW', opts.actorId ?? null, {
+      ...(opts.intake ? { intakeChannel: opts.intake } : {}),
       hasTarget: !!targetId,
       hasCandidate: !!candidateId,
       consentVersion: INQUIRY_CONSENT_VERSION,
@@ -228,8 +252,10 @@ export class InquiriesService {
     });
     // Best-effort, each on its own: a failed consent grant or notice never fails or rolls back the request.
     await this.core.grantGuestConsentOnCreate(saved).catch((e) => this.logger.warn(`consent grant failed: ${e?.message ?? e}`));
-    await this.guestNotices.received(saved).catch((e) => this.logger.warn(`guest notice failed: ${e?.message ?? e}`));
-    await this.adminNotices.newRequest(saved, owner).catch((e) => this.logger.warn(`admin notice failed: ${e?.message ?? e}`));
+    if (!opts.intake) {
+      await this.guestNotices.received(saved).catch((e) => this.logger.warn(`guest notice failed: ${e?.message ?? e}`));
+      await this.adminNotices.newRequest(saved, owner).catch((e) => this.logger.warn(`admin notice failed: ${e?.message ?? e}`));
+    }
     return { publicRef: saved.public_ref, accessToken: token, duplicate: false };
   }
 
@@ -253,6 +279,7 @@ export class InquiriesService {
       ref: inq.public_ref,
       status,
       isRequestOnly: true,
+      ...(this.assisted ? { assistedLink: await this.assisted.trackingLink(inq.id) } : {}),
       createdAt: inq.created_at,
       respondBy: status === 'received' ? inq.response_due_at : null,
       guestName: inq.guest_name,
@@ -398,6 +425,10 @@ export class InquiriesService {
       if (!inq) throw new NotFoundException('Inquiry not found.');
       const d = decide(inq);
       if (d === 'noop') return { inq, changed: false };
+      if (action === 'dates_unavailable' && inq.state === 'OFFER_SENT' && inq.candidate_listing_id) {
+        await m.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text))', [inq.candidate_listing_id]);
+        await m.query("UPDATE assisted_reservations SET status='cancelled',updated_at=now() WHERE inquiry_id=$1 AND status IN ('offered','accepted')", [id]);
+      }
       const from = inq.state;
       const text = note?.trim();
       if (text) {

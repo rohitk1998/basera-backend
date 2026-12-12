@@ -55,7 +55,7 @@ export class InquiryAdminNotices {
           const results = await this.notifications.dispatch('inquiry.new', id, data, {
             dedupeKey: `inquiry:${inq.id}:admin`,
           });
-          if (results.some((r) => r.channel === 'email' && r.status === 'sent') || results.some((r) => r.status === 'sent')) {
+          if (results.some((r) => r.channel === 'email' && r.status === 'sent')) {
             sent = true;
           }
         }

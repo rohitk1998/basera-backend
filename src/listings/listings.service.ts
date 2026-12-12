@@ -338,6 +338,16 @@ export class ListingsService {
           conflictEnd: params.moveOut ?? params.moveIn,
         },
       });
+      c.push({
+        sql: `NOT EXISTS (
+          SELECT 1 FROM assisted_reservations a
+          WHERE a.listing_id = l.id
+            AND (a.status IN ('confirmed','completed') OR (a.status='accepted' AND a.expires_at > now()))
+            AND a.check_in < :assistedEnd::date + LEAST(3, COALESCE(NULLIF(to_jsonb(l)->>'buffer_days','')::int, 0))
+            AND a.check_out > :assistedStart::date - LEAST(3, COALESCE(NULLIF(to_jsonb(l)->>'buffer_days','')::int, 0))
+        )`,
+        params: { assistedStart: params.moveIn, assistedEnd: params.moveOut ?? params.moveIn },
+      });
     }
     return c;
   }
@@ -809,8 +819,13 @@ export class ListingsService {
       select: { move_in: true, move_out: true, actual_move_out: true },
     });
 
-    return rows
-      .map((r) => ({ moveIn: r.move_in, moveOut: r.actual_move_out ?? r.move_out }))
+    const assisted: { moveIn: string; moveOut: string }[] = await this.listings.query(
+      `SELECT check_in::text AS "moveIn", check_out::text AS "moveOut" FROM assisted_reservations
+       WHERE listing_id=$1 AND (status IN ('confirmed','completed') OR (status='accepted' AND expires_at>now()))
+       UNION SELECT starts_on::text,ends_on::text FROM listing_calendar_blocks WHERE listing_id=$1`,
+      [listingId],
+    );
+    return [...rows.map((r) => ({ moveIn: r.move_in, moveOut: r.actual_move_out ?? r.move_out })), ...assisted]
       .filter((r) => r.moveOut > r.moveIn);
   }
 }
