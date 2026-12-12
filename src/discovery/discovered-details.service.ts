@@ -4,6 +4,7 @@ import { discoveredGridSql } from './discovered-predicate';
 import type { Listing } from '../listings/listing.types';
 import { DiscoveryUsageService } from './discovery-usage.service';
 import { GooglePlacesClient, PlaceDetails } from './google-places.client';
+import { DiscoveryMediaService, storedDiscoveryPhotoUrl } from './discovery-media.service';
 
 export type DiscoveredDetails = PlaceDetails;
 
@@ -42,6 +43,7 @@ export class DiscoveredDetailsService implements OnApplicationBootstrap, OnModul
     private readonly places: GooglePlacesClient,
     private readonly usage: DiscoveryUsageService,
     private readonly ds: DataSource,
+    private readonly media: DiscoveryMediaService,
   ) {}
 
   /**
@@ -181,10 +183,15 @@ export class DiscoveredDetailsService implements OnApplicationBootstrap, OnModul
 
   /** Returns shallow copies (the input may be a cached/coalesced object). Never throws. */
   async hydrateListings(listings: Listing[], opts: { hydrate: boolean }): Promise<Listing[]> {
+    const positions = await this.media.photoPositions((listings ?? []).filter(l => l?.discovered).map(l => l.id));
     const copies = (listings ?? []).map((l) => {
       if (!l || !(l as any).discovered) return l;
       const { placeId: _drop, ...rest } = l as any;
-      return { ...rest, photos: Array.isArray(rest.photos) ? [...rest.photos] : [] } as Listing;
+      const stored = positions.get(l.id) ?? [];
+      const photos = stored.length > 0
+        ? stored.slice(0, CARD_PHOTOS).map(position => ({ url: storedDiscoveryPhotoUrl(l.id, position), room: 'exterior' }))
+        : Array.isArray(rest.photos) ? [...rest.photos] : [];
+      return { ...rest, photos } as Listing;
     });
     if (!opts.hydrate) return copies;
     try {
@@ -201,7 +208,7 @@ export class DiscoveredDetailsService implements OnApplicationBootstrap, OnModul
         if (!d?.name) return c;
         const out: any = { ...c, title: d.name, titleIsFallback: false };
         // URLs are free: Google is only billed when a photo is actually requested (the card carousel loads slides on hover/arrow).
-        if (d.photoNames.length > 0) {
+        if (!positions.has(src.id) && d.photoNames.length > 0) {
           out.photos = d.photoNames.slice(0, CARD_PHOTOS).map((_, i) => ({ url: `/api/discovered/${src.id}/photo?i=${i}&source=google`, room: 'exterior' }));
         }
         // Live Google rating, held in memory only (never stored).

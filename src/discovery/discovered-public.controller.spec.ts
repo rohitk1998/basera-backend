@@ -21,9 +21,15 @@ function make(rows: any[] = [row]) {
   }) };
   const places: any = { getPhoto: jest.fn(async () => ({ contentType: 'image/jpeg', body: Buffer.from('x') })) };
   const details: any = { get: jest.fn(async () => D) };
-  const ctl = new DiscoveredPublicController(ds, places, details);
+  const media: any = {
+    photoPositions: jest.fn(async () => new Map()),
+    reviews: jest.fn(async () => []),
+    photo: jest.fn(async () => null),
+    reviewAvatar: jest.fn(async () => null),
+  };
+  const ctl = new DiscoveredPublicController(ds, places, details, media);
   const res: any = { headers: {} as Record<string, string>, setHeader(k: string, v: string) { this.headers[k] = v; }, send: jest.fn() };
-  return { ctl, sqls, ds, places, details, res };
+  return { ctl, sqls, ds, places, details, media, res };
 }
 
 describe('DiscoveredPublicController', () => {
@@ -55,13 +61,41 @@ describe('DiscoveredPublicController', () => {
     expect(t.details.get).not.toHaveBeenCalled();
   });
 
-  it('returns only Google reviews and their avatar URLs for an open listing', async () => {
+  it('falls back to Google reviews when there is no stored media', async () => {
     const t = make();
     const reviews = [{ author: 'Reviewer', photoUri: 'https://lh3.googleusercontent.com/avatar' }];
     t.details.get.mockResolvedValue({ ...D, reviews });
     const result = await t.ctl.one(ID);
     expect(result.item).toMatchObject({ reviews, photoCount: 2 });
     expect(t.sqls.map(({ sql }) => sql).join(' ')).not.toMatch(/discovery_review|discovery_photos/);
+  });
+
+  it('returns stored photo positions and reviews when Google details are unavailable', async () => {
+    const t = make();
+    t.details.get.mockResolvedValue(null);
+    t.media.photoPositions.mockResolvedValue(new Map([[ID, [0, 2]]]));
+    const reviews = [{ author: 'Stored reviewer' }];
+    t.media.reviews.mockResolvedValue(reviews);
+    const { item } = await t.ctl.one(ID);
+    expect(item).toMatchObject({
+      photoCount: 2,
+      photoUrls: [`/api/discovered/${ID}/photo?i=0&source=r2`, `/api/discovered/${ID}/photo?i=2&source=r2`],
+      reviews,
+    });
+  });
+
+  it('serves stored photos and review avatars from R2 without consulting Google', async () => {
+    const t = make();
+    const image = { contentType: 'image/jpeg', body: Buffer.from('stored') };
+    t.media.photo.mockResolvedValue(image);
+    t.media.reviewAvatar.mockResolvedValue(image);
+    await t.ctl.photo(ID, t.res, '2');
+    await t.ctl.reviewAvatar(ID, t.res, '1');
+    expect(t.media.photo).toHaveBeenCalledWith(ID, 2);
+    expect(t.media.reviewAvatar).toHaveBeenCalledWith(ID, 1);
+    expect(t.res.send).toHaveBeenCalledTimes(2);
+    expect(t.details.get).not.toHaveBeenCalled();
+    expect(t.places.getPhoto).not.toHaveBeenCalled();
   });
 
   it('keeps the discovered page available without media when Google details are unavailable', async () => {

@@ -17,7 +17,8 @@ function make(opts: { remaining?: number; blocked?: string | null; getDetails?: 
     getDetails: jest.fn(opts.getDetails ?? (async () => details())),
   };
   const usage: any = { remaining: jest.fn(async () => opts.remaining ?? 1000), reserve: jest.fn(async () => true) };
-  return { svc: new DiscoveredDetailsService(places, usage, { query: async () => [] } as any), places, usage };
+  const media: any = { photoPositions: jest.fn(async () => new Map()) };
+  return { svc: new DiscoveredDetailsService(places, usage, { query: async () => [] } as any, media), places, usage };
 }
 
 const stub = (n: number, extra: Record<string, unknown> = {}): any => ({

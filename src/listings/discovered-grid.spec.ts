@@ -325,7 +325,8 @@ describe('redis never sees Google data', () => {
       getDetails: jest.fn(async () => ({ name: 'Pine Cottage GOOGLE', address: '12 Mall Rd GOOGLE', rating: 4.9, ratingCount: 9, mapsUrl: 'm', photoName: 'p', photoNames: ['p'], summary: 's', amenities: [], reviews: [] })),
     };
     const usage: any = { remaining: async () => 100 };
-    const details = new DiscoveredDetailsService(places, usage, { query: async () => [] } as any);
+    const media: any = { photoPositions: async () => new Map() };
+    const details = new DiscoveredDetailsService(places, usage, { query: async () => [] } as any, media);
     const out: any[] = await details.hydrateListings(res.listings, { hydrate: true });
     expect(out[0].title).toBe('Pine Cottage GOOGLE');
     expect(h.sets.length).toBe(before);

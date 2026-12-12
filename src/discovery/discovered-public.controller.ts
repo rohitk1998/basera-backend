@@ -5,24 +5,22 @@ import { DataSource } from 'typeorm';
 import { GooglePlacesClient } from './google-places.client';
 import { DiscoveredDetailsService } from './discovered-details.service';
 import { discoveredOpenSql } from './discovered-predicate';
+import { DiscoveryMediaService, storedDiscoveryPhotoUrl } from './discovery-media.service';
 
 const ATTRIBUTION = 'Listing information, photos and reviews from Google Maps.';
 const PHOTO_BUDGET = Number(process.env.DISCOVERED_PHOTOS_DAILY_BUDGET ?? 2000);
 
 /**
  * Public read-only details for unclaimed discovered properties. Local rows
- * determine visibility and the Place ID. Google Places supplies guest-facing
- * photos, reviews and reviewer avatars.
+ * determine visibility and the Place ID. Stored media is preferred when available.
  */
 @Controller('api/discovered')
 export class DiscoveredPublicController {
-  /** listing id -> Google place id (our own data). Saves a DB round trip per photo when a page loads 10 at once. */
-  private placeIds = new Map<string, string>();
-
   constructor(
     private readonly ds: DataSource,
     private readonly places: GooglePlacesClient,
     private readonly details: DiscoveredDetailsService,
+    private readonly media: DiscoveryMediaService,
   ) {}
 
   private districtCache: { at: number; map: Map<string, string> } | null = null;
@@ -49,9 +47,16 @@ export class DiscoveredPublicController {
     });
   }
 
-  private async toItem(full: boolean, districts: Map<string, string>, r: { id: string; external_place_id: string; discovery_destination: string | null; lat: number | null; lng: number | null; pd?: any }) {
-    const d = await this.details.get(r.external_place_id);
-    if (!d?.name && !full) return null;
+  private async toItem(full: boolean, districts: Map<string, string>, r: { id: string; external_place_id: string; discovery_destination: string | null; lat: number | null; lng: number | null; pd?: any }, positions: number[]) {
+    const [d, reviews] = await Promise.all([
+      this.details.get(r.external_place_id),
+      full ? this.media.reviews(r.id) : [],
+    ]);
+    if (!d?.name && !full && positions.length === 0) return null;
+    const storedPhotos = positions.map(position => storedDiscoveryPhotoUrl(r.id, position));
+    const photoUrls = storedPhotos.length > 0
+      ? storedPhotos
+      : (d?.photoNames ?? []).map((_, i) => `/api/discovered/${r.id}/photo?i=${i}&source=google`);
     const town = (r.discovery_destination ?? '').toLowerCase();
     const storedTitle = typeof r.pd?.title === 'string' ? r.pd.title.trim() : '';
     return {
@@ -65,10 +70,11 @@ export class DiscoveredPublicController {
       rating: d?.rating ?? null,
       ratingCount: d?.ratingCount ?? null,
       mapsUrl: d?.mapsUrl ?? null,
-      photoUrl: d?.photoName ? `/api/discovered/${r.id}/photo` : null,
-      photoCount: d?.photoNames.length ?? 0,
+      photoUrl: photoUrls[0] ?? null,
+      photoCount: photoUrls.length,
+      photoUrls,
       verified: false,
-      ...(full ? { summary: d?.summary ?? null, amenities: d?.amenities ?? [], reviews: d?.reviews ?? [], owner: DiscoveredPublicController.ownerFields(r.pd) } : {}),
+      ...(full ? { summary: d?.summary ?? null, amenities: d?.amenities ?? [], reviews: reviews.length > 0 || storedPhotos.length > 0 ? reviews : d?.reviews ?? [], owner: DiscoveredPublicController.ownerFields(r.pd) } : {}),
     };
   }
 
@@ -121,8 +127,11 @@ export class DiscoveredPublicController {
         ORDER BY discovered_at DESC LIMIT $2`,
       [towns, n],
     );
-    const districts = await this.districtMap();
-    const items = (await Promise.all(rows.map((r: any) => this.toItem(false, districts, r)))).filter(Boolean);
+    const [districts, positions] = await Promise.all([
+      this.districtMap(),
+      this.media.photoPositions(rows.map((r: { id: string }) => r.id)),
+    ]);
+    const items = (await Promise.all(rows.map((r: any) => this.toItem(false, districts, r, positions.get(r.id) ?? [])))).filter(Boolean);
     return { success: true, items, attribution: ATTRIBUTION };
   }
 
@@ -134,7 +143,8 @@ export class DiscoveredPublicController {
       [id],
     );
     if (!rows[0]) throw new NotFoundException();
-    const item = await this.toItem(true, await this.districtMap(), rows[0]);
+    const [districts, positions] = await Promise.all([this.districtMap(), this.media.photoPositions([id])]);
+    const item = await this.toItem(true, districts, rows[0], positions.get(id) ?? []);
     return { success: true, item, attribution: ATTRIBUTION };
   }
 
@@ -142,23 +152,36 @@ export class DiscoveredPublicController {
   @Throttle({ default: { ttl: 60_000, limit: 120 } })
   async photo(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response, @Query('i') i?: string) {
     const idx = Math.min(Math.max(parseInt(i ?? '0', 10) || 0, 0), 9);
-    let placeId = this.placeIds.get(id);
-    if (!placeId) {
-      const rows = await this.ds.query(
-        `SELECT external_place_id FROM listings WHERE id = $1 AND ${DiscoveredPublicController.OPEN}`,
-        [id],
-      );
-      if (!rows[0]) throw new NotFoundException();
-      placeId = rows[0].external_place_id as string;
-      if (this.placeIds.size > 2000) this.placeIds.clear();
-      this.placeIds.set(id, placeId);
-    }
+    const placeId = await this.openPlaceId(id);
+    const stored = await this.media.photo(id, idx);
+    if (stored) return this.sendImage(res, stored);
     const d = await this.details.get(placeId);
     const name = d?.photoNames[idx] ?? null;
     const img = name ? await this.places.getPhoto(name, PHOTO_BUDGET) : null;
-    if (!img) throw new NotFoundException();
-    res.setHeader('Content-Type', img.contentType);
+    return this.sendImage(res, img);
+  }
+
+  @Get(':id/review-avatar')
+  @Throttle({ default: { ttl: 60_000, limit: 120 } })
+  async reviewAvatar(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response, @Query('i') i?: string) {
+    await this.openPlaceId(id);
+    const position = Math.min(Math.max(parseInt(i ?? '0', 10) || 0, 0), 9);
+    return this.sendImage(res, await this.media.reviewAvatar(id, position));
+  }
+
+  private async openPlaceId(id: string): Promise<string> {
+    const rows = await this.ds.query(
+      `SELECT external_place_id FROM listings WHERE id = $1 AND ${DiscoveredPublicController.OPEN}`,
+      [id],
+    );
+    if (!rows[0]) throw new NotFoundException();
+    return rows[0].external_place_id;
+  }
+
+  private sendImage(res: Response, image: { contentType: string; body: Buffer } | null) {
+    if (!image) throw new NotFoundException();
+    res.setHeader('Content-Type', image.contentType);
     res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
-    res.send(img.body);
+    res.send(image.body);
   }
 }
